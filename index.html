@@ -6,8 +6,8 @@
   <title>Tombola Italiana Tradizionale • Banco & Cartelle</title>
   <!-- Tailwind CSS CDN per layout responsive -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- PeerJS per collegamento P2P reale (WebRTC) "tipo telecamere WiFi" -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- MQTT.js per collegamento cloud tempo reale via WebSockets (funziona su ogni WiFi/4G/5G) -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <!-- Libreria leggera QR Code (qrcodejs) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <!-- Font festivi e leggibili -->
@@ -176,7 +176,7 @@
       </div>
 
       <div class="mt-6 velvet-panel rounded-2xl p-4 text-xs text-amber-100/80 text-center leading-relaxed">
-        <strong>ℹ️ Collegamento P2P tipo telecamere WiFi (PeerJS):</strong> il Banco genera un codice unico <code class="text-amber-300">TOMB-XXXX</code> e un QR Code. Inquadralo con lo smartphone per collegarti subito in tempo reale via WebRTC (con fallback locale <code class="text-amber-300">BroadcastChannel</code> se offline).
+        <strong>ℹ️ Collegamento Cloud Tempo Reale (MQTT WebSockets):</strong> il Banco genera un codice unico <code class="text-amber-300">TOMB-XXXX</code> e un QR Code. Funziona su qualsiasi rete <strong>WiFi, 4G o 5G</strong> senza blocchi NAT o firewall (con fallback locale <code class="text-amber-300">BroadcastChannel</code> se offline).
       </div>
     </div>
   </section>
@@ -444,28 +444,15 @@
     };
 
     let channel = null;
-    let peer = null;
-    let hostConnections = {}; // { peerId: DataConnection } (usato dal BANCO)
-    let playerConn = null;    // DataConnection verso il BANCO (usato dal GIOCATORE)
-    let playerRetryTimer = null;
+    let mqttClient = null;
+    let activeTopic = '';
 
-    // Prefisso univoco nascosto per evitare collisioni su PeerJS pubblico
-    const PEER_PREFIX = 'tombola_live_it_v2_';
+    // Broker MQTT pubblico gratuito su WebSockets sicuro (WSS) - funziona ovunque
+    const MQTT_BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
+    const MQTT_TOPIC_PREFIX = 'tombola_live_it/v3/';
 
-    // Configurazione WebRTC con server STUN di Google per attraversare NAT/WiFi
-    const PEER_CONFIG = {
-      debug: 1,
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' }
-        ]
-      }
-    };
-
-    function getPeerIdFromCode(code) {
-      return PEER_PREFIX + String(code || '').trim().toUpperCase();
+    function getRoomTopic(code) {
+      return MQTT_TOPIC_PREFIX + String(code || '').trim().toUpperCase();
     }
 
     function setP2PStatus(role, statusText, tone = 'connecting') {
@@ -483,11 +470,18 @@
 
     function destroyPeer() {
       try {
-        if (playerRetryTimer) { clearTimeout(playerRetryTimer); playerRetryTimer = null; }
-        if (playerConn) { playerConn.close(); playerConn = null; }
-        Object.values(hostConnections).forEach(c => { try { c.close(); } catch (e) {} });
-        hostConnections = {};
-        if (peer) { peer.destroy(); peer = null; }
+        if (mqttClient) {
+          mqttClient.end(true);
+          mqttClient = null;
+        }
+        activeTopic = '';
+      } catch (e) {}
+    }
+
+    function publishMqtt(topicSuffix, msgObj) {
+      if (!mqttClient || !mqttClient.connected || !activeTopic) return;
+      try {
+        mqttClient.publish(`${activeTopic}/${topicSuffix}`, JSON.stringify(msgObj), { qos: 0 });
       } catch (e) {}
     }
 
@@ -562,19 +556,16 @@
       };
       try { localStorage.setItem(getStorageKey(state.roomCode), JSON.stringify(payload)); } catch (e) {}
       if (channel) channel.postMessage({ type: 'ROOM_UPDATE', payload });
-      // Broadcast reale P2P a tutti i giocatori connessi (WebRTC)
-      Object.values(hostConnections).forEach(conn => {
-        if (conn && conn.open) {
-          try { conn.send({ type: 'ROOM_UPDATE', payload }); } catch (e) {}
-        }
-      });
+      // Broadcast reale cloud a tutti i giocatori connessi (MQTT)
+      publishMqtt('state', { type: 'ROOM_UPDATE', payload });
     }
 
-    // 4b. Gestione messaggi in arrivo sul Banco (da PeerJS o BroadcastChannel)
-    function handleHostIncomingMessage(data, senderPeerId = null) {
+    // 4b. Gestione messaggi in arrivo sul Banco (da MQTT o BroadcastChannel)
+    function handleHostIncomingMessage(data) {
       if (!data) return;
       if (data.type === 'PLAYER_HELLO' && state.mode === 'HOST') {
-        const key = senderPeerId || data.playerId;
+        const key = data.playerId;
+        const isNew = !state.players[key];
         state.players[key] = {
           name: data.name,
           cardCount: data.cardCount,
@@ -582,7 +573,7 @@
         };
         saveAndBroadcastRoom();
         renderHost();
-        showToast(`👋 ${data.name} collegato alla stanza!`, 'success');
+        if (isNew) showToast(`👋 ${data.name} collegato alla stanza!`, 'success');
       } else if (data.type === 'PRIZE_CLAIM' && state.mode === 'HOST') {
         if (!state.prizesClaimed[data.prize]) {
           state.pendingClaims.push({
@@ -599,113 +590,77 @@
 
     function initHostPeer(code) {
       destroyPeer();
-      if (typeof Peer === 'undefined') {
+      if (typeof mqtt === 'undefined') {
         setP2PStatus('HOST', 'Locale (Offline)', 'local');
         return;
       }
       setP2PStatus('HOST', 'Connessione...', 'connecting');
-      const fullPeerId = getPeerIdFromCode(code);
+      activeTopic = getRoomTopic(code);
       try {
-        peer = new Peer(fullPeerId, PEER_CONFIG);
-        peer.on('open', () => {
-          setP2PStatus('HOST', '🟢 Online P2P', 'online');
+        mqttClient = mqtt.connect(MQTT_BROKER_URL, {
+          clientId: 'tomb_host_' + Math.random().toString(16).slice(2, 10),
+          clean: true,
+          reconnectPeriod: 2000
+        });
+        mqttClient.on('connect', () => {
+          setP2PStatus('HOST', '🟢 Online Cloud', 'online');
+          mqttClient.subscribe(`${activeTopic}/to_host`);
+          saveAndBroadcastRoom();
           showToast(`Banco online! Codice stanza: ${code}`, 'success');
         });
-        peer.on('connection', (conn) => {
-          hostConnections[conn.peer] = conn;
-          conn.on('open', () => {
-            // Invia subito lo stato attuale della partita al nuovo giocatore
-            const payload = {
-              drawnNumbers: state.drawnNumbers,
-              lastNumber: state.lastNumber,
-              prizesClaimed: state.prizesClaimed,
-              players: state.players,
-              updatedAt: Date.now()
-            };
-            try { conn.send({ type: 'ROOM_UPDATE', payload }); } catch (e) {}
-          });
-          conn.on('data', (data) => handleHostIncomingMessage(data, conn.peer));
-          conn.on('close', () => {
-            delete hostConnections[conn.peer];
-            delete state.players[conn.peer];
-            saveAndBroadcastRoom();
-            renderHost();
-          });
+        mqttClient.on('message', (_topic, message) => {
+          try {
+            const data = JSON.parse(message.toString());
+            handleHostIncomingMessage(data);
+          } catch (e) {}
         });
-        peer.on('error', (err) => {
-          console.warn('PeerJS Host error:', err);
-          setP2PStatus('HOST', 'Locale / Fallback', 'error');
+        mqttClient.on('error', () => {
+          setP2PStatus('HOST', 'Errore rete', 'error');
+        });
+        mqttClient.on('offline', () => {
+          setP2PStatus('HOST', 'Riconnessione...', 'connecting');
         });
       } catch (e) {
         setP2PStatus('HOST', 'Locale / Fallback', 'local');
       }
     }
 
-    function connectPlayerToHost(code, attempt = 1) {
-      if (!peer || peer.destroyed || state.mode !== 'PLAYER') return;
-      const targetId = getPeerIdFromCode(code);
-      setP2PStatus('PLAYER', attempt > 1 ? `Riconnessione (${attempt})...` : 'Connessione...', 'connecting');
-
-      try {
-        const conn = peer.connect(targetId, { reliable: true });
-        playerConn = conn;
-        let opened = false;
-
-        conn.on('open', () => {
-          opened = true;
-          if (playerRetryTimer) { clearTimeout(playerRetryTimer); playerRetryTimer = null; }
-          setP2PStatus('PLAYER', '🟢 Online P2P', 'online');
-          announcePlayerToHost();
-          showToast(`Collegato al Banco ${code}!`, 'success');
-        });
-        conn.on('data', (data) => {
-          if (data && data.type === 'ROOM_UPDATE') applyRoomPayload(data.payload);
-          if (data && data.type === 'KICK_PLAYER') handlePlayerKicked();
-        });
-        conn.on('close', () => {
-          setP2PStatus('PLAYER', 'Disconnesso', 'error');
-        });
-        conn.on('error', () => {
-          if (!opened && attempt < 5) {
-            playerRetryTimer = setTimeout(() => connectPlayerToHost(code, attempt + 1), 2000);
-          } else if (!opened) {
-            setP2PStatus('PLAYER', 'Locale / Fallback', 'local');
-          }
-        });
-
-        // Timeout di sicurezza se il Banco non risponde entro 5 secondi
-        setTimeout(() => {
-          if (!opened && state.mode === 'PLAYER' && attempt < 5) {
-            try { conn.close(); } catch (e) {}
-            connectPlayerToHost(code, attempt + 1);
-          }
-        }, 5000);
-      } catch (e) {
-        setP2PStatus('PLAYER', 'Locale / Fallback', 'local');
-      }
-    }
-
     function initPlayerPeer(code) {
       destroyPeer();
-      if (typeof Peer === 'undefined') {
+      if (typeof mqtt === 'undefined') {
         setP2PStatus('PLAYER', 'Locale (Offline)', 'local');
         return;
       }
       setP2PStatus('PLAYER', 'Connessione...', 'connecting');
+      activeTopic = getRoomTopic(code);
       try {
-        peer = new Peer(PEER_CONFIG);
-        peer.on('open', () => {
-          connectPlayerToHost(code, 1);
+        mqttClient = mqtt.connect(MQTT_BROKER_URL, {
+          clientId: 'tomb_pl_' + Math.random().toString(16).slice(2, 10),
+          clean: true,
+          reconnectPeriod: 2000
         });
-        peer.on('error', (err) => {
-          console.warn('PeerJS Player error:', err);
-          if (err && err.type === 'peer-unavailable' && state.mode === 'PLAYER') {
-            setP2PStatus('PLAYER', 'Banco non trovato', 'error');
-            showToast(`Banco ${code} non trovato. Riprovo...`, 'error');
-            playerRetryTimer = setTimeout(() => connectPlayerToHost(code, 2), 2500);
-          } else {
-            setP2PStatus('PLAYER', 'Locale / Fallback', 'error');
-          }
+        mqttClient.on('connect', () => {
+          setP2PStatus('PLAYER', '🟢 Online Cloud', 'online');
+          mqttClient.subscribe(`${activeTopic}/state`);
+          mqttClient.subscribe(`${activeTopic}/kick`);
+          announcePlayerToHost();
+          showToast(`Collegato al Banco ${code}!`, 'success');
+        });
+        mqttClient.on('message', (topic, message) => {
+          try {
+            const data = JSON.parse(message.toString());
+            if (topic.endsWith('/state') && data.type === 'ROOM_UPDATE') {
+              applyRoomPayload(data.payload);
+            } else if (topic.endsWith('/kick') && data.type === 'KICK_PLAYER' && data.playerId === state.playerId) {
+              handlePlayerKicked();
+            }
+          } catch (e) {}
+        });
+        mqttClient.on('error', () => {
+          setP2PStatus('PLAYER', 'Errore rete', 'error');
+        });
+        mqttClient.on('offline', () => {
+          setP2PStatus('PLAYER', 'Riconnessione...', 'connecting');
         });
       } catch (e) {
         setP2PStatus('PLAYER', 'Locale / Fallback', 'local');
@@ -1166,15 +1121,8 @@
       if (!pl) return;
       const name = pl.name;
 
-      // Invia segnale di espulsione via PeerJS (se connesso) e chiude la connessione
-      const conn = hostConnections[playerKey];
-      if (conn) {
-        try {
-          if (conn.open) conn.send({ type: 'KICK_PLAYER', playerId: playerKey });
-          setTimeout(() => { try { conn.close(); } catch (e) {} }, 150);
-        } catch (e) {}
-        delete hostConnections[playerKey];
-      }
+      // Invia segnale di espulsione via MQTT a tutti i client sul canale
+      publishMqtt('kick', { type: 'KICK_PLAYER', playerId: playerKey });
 
       // Invia segnale anche via BroadcastChannel (per test locali su più schede)
       if (channel) {
@@ -1222,9 +1170,8 @@
         cardCount: state.cards.length
       };
       if (channel) channel.postMessage(msg);
-      if (playerConn && playerConn.open) {
-        try { playerConn.send(msg); } catch (e) {}
-      }
+      publishMqtt('to_host', msg);
+    }
     }
 
     function handleJoinPlayer(e) {
@@ -1297,9 +1244,7 @@
         cardLabel: `Cartella #${cardNum}`
       };
       if (channel) channel.postMessage(msg);
-      if (playerConn && playerConn.open) {
-        try { playerConn.send(msg); } catch (e) {}
-      }
+      publishMqtt('to_host', msg);
       showToast(`📣 Dichiarazione di ${PRIZE_LABELS[prize]} inviata al Banco!`, 'success');
     }
 

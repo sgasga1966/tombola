@@ -447,6 +447,26 @@
     let peer = null;
     let hostConnections = {}; // { peerId: DataConnection } (usato dal BANCO)
     let playerConn = null;    // DataConnection verso il BANCO (usato dal GIOCATORE)
+    let playerRetryTimer = null;
+
+    // Prefisso univoco nascosto per evitare collisioni su PeerJS pubblico
+    const PEER_PREFIX = 'tombola_live_it_v2_';
+
+    // Configurazione WebRTC con server STUN di Google per attraversare NAT/WiFi
+    const PEER_CONFIG = {
+      debug: 1,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' }
+        ]
+      }
+    };
+
+    function getPeerIdFromCode(code) {
+      return PEER_PREFIX + String(code || '').trim().toUpperCase();
+    }
 
     function setP2PStatus(role, statusText, tone = 'connecting') {
       const el = document.getElementById(role === 'HOST' ? 'host-p2p-status' : 'player-p2p-status');
@@ -463,6 +483,7 @@
 
     function destroyPeer() {
       try {
+        if (playerRetryTimer) { clearTimeout(playerRetryTimer); playerRetryTimer = null; }
         if (playerConn) { playerConn.close(); playerConn = null; }
         Object.values(hostConnections).forEach(c => { try { c.close(); } catch (e) {} });
         hostConnections = {};
@@ -501,6 +522,8 @@
           if (!data) return;
           if (data.type === 'ROOM_UPDATE') {
             applyRoomPayload(data.payload);
+          } else if (data.type === 'KICK_PLAYER' && state.mode === 'PLAYER' && data.playerId === state.playerId) {
+            handlePlayerKicked();
           } else if (data.type === 'PLAYER_HELLO' && state.mode === 'HOST') {
             state.players[data.playerId] = { name: data.name, cardCount: data.cardCount, lastSeen: Date.now() };
             saveAndBroadcastRoom();
@@ -581,11 +604,12 @@
         return;
       }
       setP2PStatus('HOST', 'Connessione...', 'connecting');
+      const fullPeerId = getPeerIdFromCode(code);
       try {
-        peer = new Peer(code);
-        peer.on('open', (id) => {
+        peer = new Peer(fullPeerId, PEER_CONFIG);
+        peer.on('open', () => {
           setP2PStatus('HOST', '🟢 Online P2P', 'online');
-          showToast(`Banco online! Codice stanza: ${id}`, 'success');
+          showToast(`Banco online! Codice stanza: ${code}`, 'success');
         });
         peer.on('connection', (conn) => {
           hostConnections[conn.peer] = conn;
@@ -617,6 +641,50 @@
       }
     }
 
+    function connectPlayerToHost(code, attempt = 1) {
+      if (!peer || peer.destroyed || state.mode !== 'PLAYER') return;
+      const targetId = getPeerIdFromCode(code);
+      setP2PStatus('PLAYER', attempt > 1 ? `Riconnessione (${attempt})...` : 'Connessione...', 'connecting');
+
+      try {
+        const conn = peer.connect(targetId, { reliable: true });
+        playerConn = conn;
+        let opened = false;
+
+        conn.on('open', () => {
+          opened = true;
+          if (playerRetryTimer) { clearTimeout(playerRetryTimer); playerRetryTimer = null; }
+          setP2PStatus('PLAYER', '🟢 Online P2P', 'online');
+          announcePlayerToHost();
+          showToast(`Collegato al Banco ${code}!`, 'success');
+        });
+        conn.on('data', (data) => {
+          if (data && data.type === 'ROOM_UPDATE') applyRoomPayload(data.payload);
+          if (data && data.type === 'KICK_PLAYER') handlePlayerKicked();
+        });
+        conn.on('close', () => {
+          setP2PStatus('PLAYER', 'Disconnesso', 'error');
+        });
+        conn.on('error', () => {
+          if (!opened && attempt < 5) {
+            playerRetryTimer = setTimeout(() => connectPlayerToHost(code, attempt + 1), 2000);
+          } else if (!opened) {
+            setP2PStatus('PLAYER', 'Locale / Fallback', 'local');
+          }
+        });
+
+        // Timeout di sicurezza se il Banco non risponde entro 5 secondi
+        setTimeout(() => {
+          if (!opened && state.mode === 'PLAYER' && attempt < 5) {
+            try { conn.close(); } catch (e) {}
+            connectPlayerToHost(code, attempt + 1);
+          }
+        }, 5000);
+      } catch (e) {
+        setP2PStatus('PLAYER', 'Locale / Fallback', 'local');
+      }
+    }
+
     function initPlayerPeer(code) {
       destroyPeer();
       if (typeof Peer === 'undefined') {
@@ -625,28 +693,19 @@
       }
       setP2PStatus('PLAYER', 'Connessione...', 'connecting');
       try {
-        peer = new Peer();
+        peer = new Peer(PEER_CONFIG);
         peer.on('open', () => {
-          const conn = peer.connect(code, { reliable: true });
-          playerConn = conn;
-          conn.on('open', () => {
-            setP2PStatus('PLAYER', '🟢 Online P2P', 'online');
-            announcePlayerToHost();
-            showToast(`Collegato al Banco ${code}!`, 'success');
-          });
-          conn.on('data', (data) => {
-            if (data && data.type === 'ROOM_UPDATE') applyRoomPayload(data.payload);
-          });
-          conn.on('close', () => {
-            setP2PStatus('PLAYER', 'Disconnesso', 'error');
-          });
-          conn.on('error', () => {
-            setP2PStatus('PLAYER', 'Locale / Fallback', 'local');
-          });
+          connectPlayerToHost(code, 1);
         });
         peer.on('error', (err) => {
           console.warn('PeerJS Player error:', err);
-          setP2PStatus('PLAYER', 'Locale / Fallback', 'error');
+          if (err && err.type === 'peer-unavailable' && state.mode === 'PLAYER') {
+            setP2PStatus('PLAYER', 'Banco non trovato', 'error');
+            showToast(`Banco ${code} non trovato. Riprovo...`, 'error');
+            playerRetryTimer = setTimeout(() => connectPlayerToHost(code, 2), 2500);
+          } else {
+            setP2PStatus('PLAYER', 'Locale / Fallback', 'error');
+          }
         });
       } catch (e) {
         setP2PStatus('PLAYER', 'Locale / Fallback', 'local');
@@ -1088,13 +1147,49 @@
 
       // Lista giocatori connessi
       const plEl = document.getElementById('host-players-list');
-      plEl.innerHTML = playerEntries.length === 0
+      const playerKeys = Object.keys(state.players);
+      plEl.innerHTML = playerKeys.length === 0
         ? '<div class="text-xs text-amber-200/50 text-center py-4">In attesa che i giocatori entrino...</div>'
-        : playerEntries.map(pl => `
-          <div class="flex items-center justify-between bg-red-950/60 border border-amber-500/20 rounded-xl px-3 py-2">
-            <span class="text-xs font-bold text-amber-100 truncate">${pl.name}</span>
-            <span class="text-[10px] font-extrabold bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full">${pl.cardCount || 1} cartelle</span>
-          </div>`).join('');
+        : playerKeys.map(pid => {
+          const pl = state.players[pid];
+          return `
+          <div class="flex items-center justify-between gap-2 bg-red-950/60 border border-amber-500/20 rounded-xl px-3 py-2">
+            <span class="text-xs font-bold text-amber-100 truncate flex-1">${pl.name}</span>
+            <span class="text-[10px] font-extrabold bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full whitespace-nowrap">${pl.cardCount || 1} cartelle</span>
+            <button onclick="disconnectPlayer('${pid}')" class="w-6 h-6 rounded-lg bg-red-900/80 hover:bg-red-600 text-red-200 hover:text-white text-xs font-black flex items-center justify-center transition-colors" title="Disconnetti ${pl.name}">✕</button>
+          </div>`;
+        }).join('');
+    }
+
+    function disconnectPlayer(playerKey) {
+      const pl = state.players[playerKey];
+      if (!pl) return;
+      const name = pl.name;
+
+      // Invia segnale di espulsione via PeerJS (se connesso) e chiude la connessione
+      const conn = hostConnections[playerKey];
+      if (conn) {
+        try {
+          if (conn.open) conn.send({ type: 'KICK_PLAYER', playerId: playerKey });
+          setTimeout(() => { try { conn.close(); } catch (e) {} }, 150);
+        } catch (e) {}
+        delete hostConnections[playerKey];
+      }
+
+      // Invia segnale anche via BroadcastChannel (per test locali su più schede)
+      if (channel) {
+        try { channel.postMessage({ type: 'KICK_PLAYER', playerId: playerKey }); } catch (e) {}
+      }
+
+      delete state.players[playerKey];
+      saveAndBroadcastRoom();
+      renderHost();
+      showToast(`🚫 ${name} è stato disconnesso dal Banco.`, 'gold');
+    }
+
+    function handlePlayerKicked() {
+      showToast('Sei stato disconnesso dal Banco.', 'error');
+      goHome();
     }
 
     function openQrModal() {

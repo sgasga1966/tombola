@@ -1,0 +1,1402 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tombola Italiana Tradizionale • Banco & Cartelle</title>
+  <!-- Tailwind CSS CDN per layout responsive -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- MQTT.js per collegamento cloud tempo reale via WebSockets (funziona su ogni WiFi/4G/5G) -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <!-- Libreria leggera QR Code (qrcodejs) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Font festivi e leggibili -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Playfair+Display:ital,wght@0,700;0,900;1,700&display=swap" rel="stylesheet" />
+  <style>
+    /* Sfondo rosso velluto scuro con leggera texture */
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #450a0a;
+      background-image:
+        radial-gradient(circle at 50% 0%, rgba(185, 28, 28, 0.55) 0%, rgba(69, 10, 10, 0.92) 60%, #240303 100%),
+        repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 2px, transparent 2px, transparent 8px);
+      color: #fffbeb;
+      min-height: 100vh;
+    }
+    .font-serif-title { font-family: 'Playfair Display', Georgia, serif; }
+    .gold-text {
+      background: linear-gradient(180deg, #fef08a 0%, #f59e0b 55%, #b45309 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .gold-btn {
+      background: linear-gradient(135deg, #fde047 0%, #f59e0b 50%, #d97706 100%);
+      color: #450a0a;
+      box-shadow: 0 8px 20px -4px rgba(245, 158, 11, 0.45), inset 0 1px 0 rgba(255,255,255,0.6);
+      transition: transform 0.12s ease, filter 0.15s ease;
+    }
+    .gold-btn:hover { filter: brightness(1.06); }
+    .gold-btn:active { transform: scale(0.97); }
+    .cream-card {
+      background: linear-gradient(180deg, #fffdf5 0%, #fef3c7 100%);
+      border: 3px solid #f59e0b;
+      box-shadow: 0 14px 30px -8px rgba(0, 0, 0, 0.55);
+    }
+    .velvet-panel {
+      background: rgba(69, 10, 10, 0.78);
+      border: 1.5px solid rgba(245, 158, 11, 0.35);
+      backdrop-filter: blur(8px);
+      box-shadow: 0 12px 28px -8px rgba(0,0,0,0.5);
+    }
+    /* Animazione bussolotto/estrazione */
+    @keyframes popBall {
+      0% { transform: scale(0.45) rotate(-18deg); opacity: 0.2; }
+      65% { transform: scale(1.14) rotate(5deg); opacity: 1; }
+      100% { transform: scale(1) rotate(0deg); opacity: 1; }
+    }
+    .animate-pop { animation: popBall 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+
+    /* Animazione banner vincita del Banco */
+    @keyframes pulseGold {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.65); }
+      50% { box-shadow: 0 0 0 10px rgba(250, 204, 21, 0); }
+    }
+    .animate-pulse-gold { animation: pulseGold 1.6s infinite; }
+
+    /* Gettone/fagiolo tradizionale rosso e oro */
+    .bean-token {
+      background: radial-gradient(circle at 32% 30%, #ef4444 0%, #991b1b 65%, #450a0a 100%);
+      color: #fef3c7 !important;
+      border-color: #fde047 !important;
+      box-shadow: inset 0 2px 4px rgba(255,255,255,0.28), 0 3px 6px rgba(0,0,0,0.35);
+      transform: scale(0.95);
+    }
+    /* Evidenziazione riga/cartella vincente del Banco */
+    .host-card-winning {
+      border-color: #16a34a !important;
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.45), 0 8px 18px rgba(0,0,0,0.25);
+    }
+    .host-row-winning {
+      background: rgba(34, 197, 94, 0.16);
+      border-radius: 0.5rem;
+    }
+    .hidden-view { display: none !important; }
+    /* Fix centraggio canvas qrcodejs */
+    #host-qr-box img, #host-qr-box canvas,
+    #modal-qr-box img, #modal-qr-box canvas {
+      margin: 0 auto;
+      display: block;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-amber-400 selection:text-red-950">
+
+  <!-- Contenitore Toast Notifiche (mai alert/confirm) -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] pointer-events-none w-[92vw] max-w-md flex flex-col gap-2"></div>
+
+  <!-- =========================================================
+       MODALE QR CODE A SCHERMO INTERO (TIPO TELECAMERA)
+       ========================================================= -->
+  <div id="qr-modal" class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm hidden-view items-center justify-center p-4" onclick="closeQrModal()">
+    <div class="cream-card text-red-950 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center relative" onclick="event.stopPropagation()">
+      <button onclick="closeQrModal()" class="absolute top-4 right-4 w-9 h-9 rounded-full bg-red-100 hover:bg-red-200 text-red-900 font-black flex items-center justify-center" title="Chiudi">✕</button>
+      <h3 class="font-serif-title text-2xl font-black text-red-900 mb-1">Inquadra per giocare!</h3>
+      <p class="text-xs text-red-800/80 mb-4">Apri la fotocamera dello smartphone e inquadra il codice</p>
+      <div class="bg-white p-4 rounded-2xl border-4 border-red-900 inline-block shadow-lg">
+        <div id="modal-qr-box" class="w-60 h-60 flex items-center justify-center"></div>
+      </div>
+      <div class="mt-4">
+        <div class="text-[11px] font-extrabold uppercase tracking-widest text-red-700">Codice Stanza</div>
+        <div id="modal-qr-code" class="text-4xl font-black tracking-[0.2em] text-red-900">-----</div>
+      </div>
+      <p id="modal-qr-url" class="mt-2 text-[11px] text-red-900/75 break-all bg-amber-100/80 rounded-xl px-3 py-2 border border-amber-300"></p>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       SCHERMATA 1: HOME (SCELTA RUOLO)
+       ========================================================= -->
+  <section id="view-home" class="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6">
+    <div class="w-full max-w-4xl">
+      <div class="text-center mb-8 sm:mb-10">
+        <div class="inline-flex items-center gap-2 bg-amber-500/20 border border-amber-400/40 text-amber-300 px-4 py-1.5 rounded-full text-xs font-bold tracking-widest uppercase mb-4">
+          ✨ Tradizione Napoletana • Single File HTML
+        </div>
+        <h1 class="font-serif-title text-5xl sm:text-7xl font-black gold-text drop-shadow-lg tracking-tight">
+          TOMBOLA LIVE
+        </h1>
+        <p class="mt-3 text-amber-100/85 text-sm sm:text-lg max-w-xl mx-auto">
+          Il <strong>Banco</strong> gioca con le <strong>6 cartelle tradizionali del tabellone</strong> e mostra il QR Code. I giocatori entrano e gestiscono fino a 6 cartelle in tempo reale!
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <!-- Card BANCO -->
+        <div class="velvet-panel rounded-3xl p-6 sm:p-8 flex flex-col justify-between border-2 border-amber-500/40 hover:border-amber-400 transition-all">
+          <div>
+            <div class="w-14 h-14 rounded-2xl gold-btn flex items-center justify-center text-3xl mb-5">👑</div>
+            <h2 class="font-serif-title text-2xl sm:text-3xl font-black text-amber-200 mb-2">BANCO (Tabellone 1–90)</h2>
+            <p class="text-amber-100/80 text-sm leading-relaxed mb-6">
+              Tabellone diviso nelle <strong>6 cartelle classiche</strong> con controllo automatico di <strong>Ambo, Terno, Quaterna, Cinquina e Tombola anche per il Banco</strong>, Smorfia Napoletana, auto-estrazione e QR Code ingrandibile.
+            </p>
+          </div>
+          <button onclick="startHostMode()" class="gold-btn w-full py-4 rounded-2xl font-black text-lg tracking-wide flex items-center justify-center gap-2">
+            🎲 APRI IL BANCO
+          </button>
+        </div>
+
+        <!-- Card GIOCATORE -->
+        <div class="cream-card text-red-950 rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
+          <form onsubmit="handleJoinPlayer(event)" class="space-y-4">
+            <div class="flex items-center justify-between">
+              <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-red-700 to-red-950 text-amber-300 flex items-center justify-center text-3xl shadow-lg">🎴</div>
+              <span id="qr-detected-badge" class="hidden-view bg-emerald-100 text-emerald-800 border border-emerald-300 px-3 py-1 rounded-full text-xs font-extrabold">
+                📷 QR Rilevato
+              </span>
+            </div>
+            <h2 class="font-serif-title text-2xl sm:text-3xl font-black text-red-900">GIOCATORE (Cartelle)</h2>
+
+            <div>
+              <label for="input-player-name" class="block text-xs font-extrabold uppercase tracking-wider text-red-800 mb-1">Il tuo Nome</label>
+              <input id="input-player-name" type="text" placeholder="Es. Marco, Nonna Maria..." class="w-full px-4 py-3 rounded-xl bg-white border-2 border-red-200 focus:border-red-700 focus:outline-none font-bold text-red-950" required />
+            </div>
+
+            <div>
+              <label for="input-room-code" class="block text-xs font-extrabold uppercase tracking-wider text-red-800 mb-1">Codice Stanza</label>
+              <input id="input-room-code" type="text" maxlength="10" placeholder="Es. TOMB-1234" class="w-full px-4 py-3 rounded-xl bg-white border-2 border-red-200 focus:border-red-700 focus:outline-none font-black tracking-[0.2em] uppercase text-center text-lg text-red-900" required />
+            </div>
+
+            <button type="submit" class="w-full py-4 rounded-2xl bg-gradient-to-r from-red-700 to-red-900 hover:from-red-600 hover:to-red-800 text-amber-200 font-black text-lg shadow-xl active:scale-95 transition-all">
+              ▶ ENTRA E RICEVI CARTELLE
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <div class="mt-6 velvet-panel rounded-2xl p-4 text-xs text-amber-100/80 text-center leading-relaxed">
+        <strong>ℹ️ Collegamento Cloud Tempo Reale (MQTT WebSockets):</strong> il Banco genera un codice unico <code class="text-amber-300">TOMB-XXXX</code> e un QR Code. Funziona su qualsiasi rete <strong>WiFi, 4G o 5G</strong> senza blocchi NAT o firewall (con fallback locale <code class="text-amber-300">BroadcastChannel</code> se offline).
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       SCHERMATA 2: MODALITÀ BANCO (6 CARTELLE TRADIZIONALI)
+       ========================================================= -->
+  <section id="view-host" class="hidden-view min-h-screen p-3 sm:p-5">
+    <!-- Top Bar -->
+    <header class="max-w-[1440px] mx-auto velvet-panel rounded-2xl p-3 sm:px-5 mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <button onclick="confirmHome()" class="px-3 py-2 rounded-xl bg-red-950/70 hover:bg-red-800 text-amber-300 border border-amber-500/30 font-bold text-sm">← Home</button>
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="font-serif-title text-lg sm:text-2xl font-black text-amber-300 leading-tight">
+              BANCO • STANZA <span id="host-room-code" class="tracking-widest text-amber-100">TOMB-----</span>
+            </h1>
+            <span id="host-p2p-status" class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/40">
+              Connessione...
+            </span>
+          </div>
+          <div class="text-xs text-amber-100/75">
+            Estratti: <strong id="host-drawn-count">0</strong> / 90 • Rimanenti: <strong id="host-remaining-count">90</strong> • Giocatori: <strong id="host-players-count">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-toggle-players-drawer" onclick="togglePlayersDrawer()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-300 flex items-center gap-1.5">
+          👥 Connessi (<span id="host-players-btn-count">0</span>)
+        </button>
+        <button onclick="openQrModal()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-amber-100 hover:bg-white text-red-950 border border-amber-300">
+          📷 QR Code
+        </button>
+        <button id="btn-toggle-smorfia" onclick="toggleSmorfia()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-amber-400 text-red-950 border border-amber-200">Smorfia ON</button>
+        <button id="btn-toggle-sound" onclick="toggleSound()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-red-950/70 text-amber-200 border border-amber-500/30">🔊 Voce ON</button>
+        <button onclick="resetGame()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-red-950 hover:bg-red-800 text-amber-200 border border-amber-500/40">↻ Nuova Partita</button>
+      </div>
+    </header>
+
+    <!-- Menu a scomparsa (Drawer) per i Giocatori Connessi -->
+    <div id="players-drawer-backdrop" class="hidden-view fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end" onclick="togglePlayersDrawer()">
+      <div class="w-full max-w-sm bg-gradient-to-b from-red-950 to-[#240303] border-l-2 border-amber-500/50 h-full p-5 shadow-2xl flex flex-col" onclick="event.stopPropagation()">
+        <div class="flex items-center justify-between border-b border-amber-500/30 pb-3 mb-4">
+          <h3 class="font-serif-title text-xl font-black text-amber-300">👥 Giocatori Connessi</h3>
+          <button onclick="togglePlayersDrawer()" class="w-8 h-8 rounded-full bg-red-900 hover:bg-red-800 text-amber-200 font-black flex items-center justify-center">✕</button>
+        </div>
+        <div id="host-players-list" class="space-y-2 overflow-y-auto flex-1 pr-1">
+          <div class="text-xs text-amber-200/50 text-center py-6">In attesa di giocatori...</div>
+        </div>
+        <div class="pt-4 mt-4 border-t border-amber-500/20 space-y-2">
+          <button onclick="copyJoinLink()" class="w-full py-2.5 rounded-xl bg-red-900 hover:bg-red-800 text-amber-200 text-xs font-bold border border-amber-500/30">
+            📋 Copia Link Invito
+          </button>
+          <button onclick="openPlayerInNewTab()" class="w-full py-2 rounded-xl bg-amber-300 hover:bg-amber-200 text-red-950 text-xs font-black">
+            + Apri Giocatore in nuova scheda (Test)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Banner Vincita del Banco (compare automaticamente quando il Banco realizza un premio non ancora assegnato) -->
+    <div id="host-bank-win-banner" class="hidden-view max-w-[1440px] mx-auto mb-4 bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-red-950 rounded-2xl p-4 shadow-2xl border-2 border-white animate-pulse-gold flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <span class="text-3xl sm:text-4xl">🏆</span>
+        <div>
+          <div id="host-bank-win-title" class="font-serif-title text-xl sm:text-2xl font-black">IL BANCO FA AMBO!</div>
+          <div id="host-bank-win-detail" class="text-xs sm:text-sm font-bold text-red-900">Cartella del Banco #1</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="confirmBankWin()" class="bg-red-900 hover:bg-red-800 text-amber-200 px-4 py-2.5 rounded-xl font-black text-sm shadow-lg">
+          ✓ Conferma Vincita del Banco
+        </button>
+        <button onclick="dismissBankWin()" class="bg-white/70 hover:bg-white text-red-950 px-3 py-2.5 rounded-xl font-bold text-xs">
+          Passa oltre
+        </button>
+      </div>
+    </div>
+
+    <main class="max-w-[1440px] mx-auto space-y-4">
+      <!-- Barra Superiore Compatta: Bussolotto, Controlli Estrazione, Premi & Dichiarazioni -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+        <!-- Bussolotto & Smorfia & Ultimi 5 -->
+        <div class="lg:col-span-5 velvet-panel rounded-2xl p-3 sm:p-4 flex items-center gap-4 border-2 border-amber-500/40">
+          <div id="host-last-ball" class="w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-full flex items-center justify-center text-4xl sm:text-5xl font-black border-4 border-amber-100 bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-red-950 shadow-2xl">
+            --
+          </div>
+          <div class="min-w-0 flex-1 space-y-2">
+            <div class="text-[10px] font-extrabold uppercase tracking-widest text-amber-300/80">Ultimo Estratto & Smorfia</div>
+            <div id="host-smorfia-text" class="text-amber-100 font-serif-title italic text-sm sm:text-base bg-red-950/60 py-1.5 px-3 rounded-xl border border-amber-500/20 truncate">
+              Pronti a iniziare!
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] uppercase tracking-wider text-amber-200/60 font-bold shrink-0">Ultimi 5:</span>
+              <div id="host-last-5" class="flex gap-1.5 overflow-x-auto">
+                <span class="text-xs text-amber-200/40">Nessuno</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Azioni di Estrazione -->
+        <div class="lg:col-span-3 velvet-panel rounded-2xl p-3 sm:p-4 flex flex-col justify-center gap-2 border border-amber-500/30">
+          <button id="btn-draw-number" onclick="drawNumber()" class="gold-btn w-full py-3.5 rounded-xl font-black text-base sm:text-lg tracking-wide">
+            🎲 ESTRAI NUMERO
+          </button>
+          <div class="bg-red-950/60 rounded-xl p-1.5 border border-amber-500/25 flex items-center justify-between gap-2">
+            <button id="btn-auto-draw" onclick="toggleAutoDraw()" class="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-extrabold bg-red-800 hover:bg-red-700 text-amber-200">
+              ▶ Avvia Auto
+            </button>
+            <select id="select-auto-interval" onchange="updateAutoInterval()" class="bg-red-900 text-amber-200 text-xs font-bold rounded-lg px-2 py-1.5 border border-amber-500/30 focus:outline-none">
+              <option value="3">3 sec</option>
+              <option value="5" selected>5 sec</option>
+              <option value="8">8 sec</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Registro Premi Compatto -->
+        <div class="lg:col-span-4 velvet-panel rounded-2xl p-3 sm:p-4 flex flex-col justify-center">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-[11px] font-black uppercase tracking-widest text-amber-300">🏆 Registro Premi</h3>
+            <span class="text-[10px] font-bold text-amber-100/60">In tempo reale</span>
+          </div>
+          <div id="host-prizes-list" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-1.5">
+            <!-- Popolato da JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Dichiarazioni dei giocatori in attesa di convalida (visibile sopra le cartelle solo quando arrivano richieste) -->
+      <div id="host-pending-claims-panel" class="hidden-view velvet-panel rounded-2xl p-3 border-2 border-emerald-400">
+        <h3 class="text-xs font-black uppercase tracking-widest text-emerald-300 mb-2">🔔 Dichiarazioni da Convalidare</h3>
+        <div id="host-pending-claims-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2"></div>
+      </div>
+
+      <!-- Tabellone 1-90 a tutta larghezza: 3 CARTELLE IN ORIZZONTALE -->
+      <div class="cream-card text-red-950 rounded-3xl p-3 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
+          <h2 class="font-serif-title text-lg sm:text-xl font-black text-red-900">Tabellone del Banco (6 Cartelle)</h2>
+          <span class="text-[11px] font-extrabold bg-red-100 text-red-900 px-3 py-1 rounded-full">
+            Rilevamento automatico vincite del Banco
+          </span>
+        </div>
+        <!-- Griglia 3 colonne su schermi medi/grandi -->
+        <div id="host-board-cards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+          <!-- Popolato da JS -->
+        </div>
+      </div>
+    </main>
+  </section>
+
+  <!-- =========================================================
+       SCHERMATA 3: MODALITÀ GIOCATORE (CARTELLE 3x9)
+       ========================================================= -->
+  <section id="view-player" class="hidden-view min-h-screen pb-12">
+    <header class="sticky top-0 z-40 bg-red-950/95 backdrop-blur-md border-b border-amber-500/30 px-3 py-2.5 shadow-xl">
+      <div class="max-w-5xl mx-auto flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <button onclick="confirmHome()" class="px-2.5 py-1.5 rounded-xl bg-red-900 text-amber-300 border border-amber-500/30 text-xs font-bold">←</button>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <div id="player-header-title" class="text-xs sm:text-sm font-black text-amber-300 truncate">Giocatore • Stanza -----</div>
+              <span id="player-p2p-status" class="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase bg-amber-500/20 text-amber-300 border border-amber-400/40 whitespace-nowrap">
+                Connessione...
+              </span>
+            </div>
+            <div class="text-[11px] text-amber-100/70">Estratti: <strong id="player-drawn-count">0</strong>/90</div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <div class="text-right hidden sm:block">
+            <div class="text-[10px] uppercase text-amber-300/70 font-bold">Ultimo Estratto</div>
+            <div id="player-last-smorfia" class="text-xs font-semibold text-amber-100 max-w-[170px] truncate">In attesa...</div>
+          </div>
+          <div id="player-last-ball" class="w-11 h-11 rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-red-950 font-black text-xl flex items-center justify-center border-2 border-amber-100 shadow-lg">
+            --
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto p-3 sm:p-5 space-y-4">
+      <div class="velvet-panel rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-toggle-automark" onclick="toggleAutoMark()" class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-amber-400 text-red-950 border border-amber-200">
+            👁 Auto-segna ON
+          </button>
+          <button onclick="regenerateAllCards()" class="px-3 py-2 rounded-xl text-xs font-bold bg-red-950 hover:bg-red-800 text-amber-200 border border-amber-500/30">
+            🔀 Cambia Cartelle
+          </button>
+        </div>
+        <button onclick="addPlayerCard()" class="gold-btn px-3.5 py-2 rounded-xl text-xs font-black">
+          + Aggiungi Cartella (<span id="player-card-count">2</span>/6)
+        </button>
+      </div>
+
+      <!-- Riepilogo premi aggiornato in tempo reale -->
+      <div id="player-prizes-bar" class="velvet-panel rounded-2xl p-2.5 flex flex-wrap items-center justify-center gap-2"></div>
+
+      <!-- Cartelle autentiche 3x9 -->
+      <div id="player-cards-container" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </main>
+  </section>
+
+  <!-- =========================================================
+       LOGICA APPLICATIVA (VANILLA JS)
+       ========================================================= -->
+  <script>
+    // 1. Smorfia Napoletana completa (1-90)
+    const SMORFIA = {
+      1: "L'Italia", 2: "'A piccerella", 3: "'A jatta", 4: "'O puorco", 5: "'A mano",
+      6: "Chella ca guarda 'nterra", 7: "'O vasetto", 8: "'A Maronna", 9: "'A figliata", 10: "'E fasule",
+      11: "'E surice", 12: "'O surdato", 13: "Sant'Antonio", 14: "'O mbriaco", 15: "'O guaglione",
+      16: "'O culo", 17: "'A disgrazia", 18: "'O sango", 19: "'A resata", 20: "'A festa",
+      21: "'A femmena annura", 22: "'O pazzo", 23: "'O scemo", 24: "'E guardie", 25: "Natale",
+      26: "Nanninella", 27: "'O càntaro", 28: "'E zzizze", 29: "'O pate d''e criature", 30: "'E palle d''o tenente",
+      31: "'O padrone 'e casa", 32: "'O capitone", 33: "Ll'anne 'e Cristo", 34: "'A capa", 35: "L'aucelluzzo",
+      36: "'E castagnelle", 37: "'O monaco", 38: "'E mazzate", 39: "'A funa 'nganna", 40: "'A paposcia",
+      41: "'O curtiello", 42: "'O cafè", 43: "Onna pereta fore ô barcone", 44: "'E ccancelle", 45: "'O vino buono",
+      46: "'E denare", 47: "'O muorto", 48: "'O muorto che parla", 49: "'O piezz''e carne", 50: "'O ppane",
+      51: "'O ciardino", 52: "'A mamma", 53: "'O viecchio", 54: "'O cappiello", 55: "'A musica",
+      56: "'A caruta", 57: "'O scartellato", 58: "'O paccotto", 59: "'E pile", 60: "Se lamenta",
+      61: "'O cacciatore", 62: "'O muorto acciso", 63: "'A sposa", 64: "'A sciammeria", 65: "'O chianto",
+      66: "'E ddoie zetelle", 67: "'O totaro dint''a chitarra", 68: "'A zuppa cotta", 69: "Sott'e 'ncoppa", 70: "'O palazzo",
+      71: "L'ommo 'e merda", 72: "'A maraviglia", 73: "'O spitale", 74: "'A rotta", 75: "Pulecenella",
+      76: "'A funtana", 77: "'E riavulille", 78: "'A bella figliola", 79: "'O mariuolo", 80: "'A vocca",
+      81: "'E sciure", 82: "'A tavula 'mbandita", 83: "'O maletiempo", 84: "'A chiesa", 85: "Ll'aneme d''o priatorio",
+      86: "'A puteca", 87: "'E perucchie", 88: "'E casecavalle", 89: "'A vecchia", 90: "'A paura"
+    };
+
+    const PRIZE_ORDER = ['AMBO', 'TERNO', 'QUATERNA', 'CINQUINA', 'TOMBOLA'];
+    const PRIZE_LABELS = { AMBO: 'Ambo', TERNO: 'Terno', QUATERNA: 'Quaterna', CINQUINA: 'Cinquina', TOMBOLA: 'Tombola' };
+
+    // Le 6 cartelle tradizionali del Banco (ciascuna 3 righe x 5 colonne = 15 numeri)
+    const HOST_CARDS = [
+      { id: 1, rows: [[1,2,3,4,5], [11,12,13,14,15], [21,22,23,24,25]] },
+      { id: 2, rows: [[6,7,8,9,10], [16,17,18,19,20], [26,27,28,29,30]] },
+      { id: 3, rows: [[31,32,33,34,35], [41,42,43,44,45], [51,52,53,54,55]] },
+      { id: 4, rows: [[36,37,38,39,40], [46,47,48,49,50], [56,57,58,59,60]] },
+      { id: 5, rows: [[61,62,63,64,65], [71,72,73,74,75], [81,82,83,84,85]] },
+      { id: 6, rows: [[66,67,68,69,70], [76,77,78,79,80], [86,87,88,89,90]] }
+    ];
+
+    // 2. Stato globale
+    const state = {
+      mode: 'HOME',
+      roomCode: '',
+      playerName: '',
+      playerId: 'p_' + Math.random().toString(36).slice(2, 8),
+      drawnNumbers: [],
+      lastNumber: null,
+      prizesClaimed: {},      // { AMBO: { winner, cardLabel, time } }
+      pendingClaims: [],      // [{ id, prize, playerName, cardLabel }]
+      players: {},            // { playerId: { name, cardCount, lastSeen } }
+      pendingBankWin: null,   // { prize, cardId, rowIdx }
+      dismissedBankKey: '',   // evita di riproporre la stessa vincita appena ignorata
+      showSmorfia: true,
+      soundEnabled: true,
+      autoDrawTimer: null,
+      autoIntervalSec: 5,
+      autoMark: true,
+      cards: [],
+      manualMarks: {}
+    };
+
+    let channel = null;
+    let mqttClient = null;
+    let activeTopic = '';
+
+    // Broker MQTT pubblico gratuito su WebSockets sicuro (WSS) - funziona ovunque
+    const MQTT_BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
+    const MQTT_TOPIC_PREFIX = 'tombola_live_it/v3/';
+
+    function getRoomTopic(code) {
+      return MQTT_TOPIC_PREFIX + String(code || '').trim().toUpperCase();
+    }
+
+    function setP2PStatus(role, statusText, tone = 'connecting') {
+      const el = document.getElementById(role === 'HOST' ? 'host-p2p-status' : 'player-p2p-status');
+      if (!el) return;
+      const styles = {
+        online: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50',
+        connecting: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
+        local: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
+        error: 'bg-red-500/30 text-red-200 border-red-400/50'
+      };
+      el.textContent = statusText;
+      el.className = `px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border whitespace-nowrap ${styles[tone] || styles.connecting}`;
+    }
+
+    function destroyPeer() {
+      try {
+        if (mqttClient) {
+          mqttClient.end(true);
+          mqttClient = null;
+        }
+        activeTopic = '';
+      } catch (e) {}
+    }
+
+    function publishMqtt(topicSuffix, msgObj) {
+      if (!mqttClient || !mqttClient.connected || !activeTopic) return;
+      try {
+        mqttClient.publish(`${activeTopic}/${topicSuffix}`, JSON.stringify(msgObj), { qos: 0 });
+      } catch (e) {}
+    }
+
+    // 3. Notifiche Toast interne
+    function showToast(msg, tone = 'gold') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const bg = tone === 'error'
+        ? 'bg-red-600 text-white border-red-300'
+        : tone === 'success'
+        ? 'bg-emerald-500 text-white border-emerald-200'
+        : 'bg-amber-400 text-red-950 border-amber-100';
+      el.className = `${bg} px-4 py-3 rounded-2xl shadow-2xl border-2 font-bold text-sm text-center animate-pop`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 260);
+      }, 3200);
+    }
+
+    // 4. Sincronizzazione tempo reale (BroadcastChannel + localStorage)
+    function getStorageKey(code) { return `tombola_v2_room_${code}`; }
+
+    function initSyncChannel(code) {
+      if (channel) { try { channel.close(); } catch (e) {} }
+      if ('BroadcastChannel' in window) {
+        channel = new BroadcastChannel(`tombola_v2_ch_${code}`);
+        channel.onmessage = (event) => {
+          const data = event.data;
+          if (!data) return;
+          if (data.type === 'ROOM_UPDATE') {
+            applyRoomPayload(data.payload);
+          } else if (data.type === 'KICK_PLAYER' && state.mode === 'PLAYER' && data.playerId === state.playerId) {
+            handlePlayerKicked();
+          } else if (state.mode === 'HOST') {
+            handleHostIncomingMessage(data);
+          }
+        };
+      }
+    }
+
+    window.addEventListener('storage', (e) => {
+      if (state.roomCode && e.key === getStorageKey(state.roomCode) && e.newValue) {
+        try { applyRoomPayload(JSON.parse(e.newValue)); } catch (err) {}
+      }
+    });
+
+    // Salvataggio della partita del Banco, per riprenderla dopo una ricarica
+    const HOST_SESSION_KEY = 'tombola_v3_host';
+    const HOST_FIELDS = ['roomCode', 'drawnNumbers', 'lastNumber', 'prizesClaimed', 'players', 'pendingClaims', 'dismissedBankKey'];
+    function saveHostSession() {
+      if (state.mode !== 'HOST') return;
+      try { localStorage.setItem(HOST_SESSION_KEY, JSON.stringify(Object.fromEntries(HOST_FIELDS.map(k => [k, state[k]])))); } catch (e) {}
+    }
+    function loadHostSession() {
+      try { return JSON.parse(localStorage.getItem(HOST_SESSION_KEY)); } catch (e) { return null; }
+    }
+
+    function confirmHome() {
+      if (confirm('Vuoi uscire e tornare alla Home?')) goHome();
+    }
+
+    function saveAndBroadcastRoom() {
+      if (!state.roomCode) return;
+      saveHostSession();
+      const payload = {
+        drawnNumbers: state.drawnNumbers,
+        lastNumber: state.lastNumber,
+        prizesClaimed: state.prizesClaimed,
+        players: state.players,
+        updatedAt: Date.now()
+      };
+      try { localStorage.setItem(getStorageKey(state.roomCode), JSON.stringify(payload)); } catch (e) {}
+      if (channel) channel.postMessage({ type: 'ROOM_UPDATE', payload });
+      // Broadcast reale cloud a tutti i giocatori connessi (MQTT)
+      publishMqtt('state', { type: 'ROOM_UPDATE', payload });
+    }
+
+    // 4b. Gestione messaggi in arrivo sul Banco (da MQTT o BroadcastChannel)
+    function handleHostIncomingMessage(data) {
+      if (!data || state.mode !== 'HOST') return;
+      if (!/^p_[a-z0-9]{1,12}$/.test(data.playerId)) return;
+      if (data.type === 'PLAYER_HELLO') {
+        const key = data.playerId;
+        const isNew = !state.players[key];
+        const cards = (Array.isArray(data.cards) ? data.cards : []).filter(isValidGrid).slice(0, 6);
+        const locked = state.drawnNumbers.length > 0 && state.players[key]?.cards.length;
+        const kept = locked ? state.players[key].cards : cards;
+        const name = String(data.name || 'Giocatore').slice(0, 30);
+        state.players[key] = { name, cardCount: kept.length, cards: kept, lastSeen: Date.now() };
+        saveAndBroadcastRoom();
+        renderHost();
+        if (isNew) showToast(`👋 ${name} collegato alla stanza!`, 'success');
+      } else if (data.type === 'PRIZE_CLAIM') {
+        if (!PRIZE_ORDER.includes(data.prize) || state.prizesClaimed[data.prize]) return;
+        if (!isValidClaim(data)) {
+          showToast('Dichiarazione non valida respinta.', 'error');
+          return;
+        }
+        const playerName = state.players[data.playerId].name;
+        const cardLabel = String(data.cardLabel).slice(0, 30);
+        if (state.pendingClaims.some(c => c.playerId === data.playerId && c.prize === data.prize)) return;
+        state.pendingClaims.push({
+          id: 'cl_' + Math.random().toString(36).slice(2, 8),
+          playerId: data.playerId,
+          prize: data.prize,
+          playerName,
+          cardLabel
+        });
+        renderHost();
+        showToast(`🔔 ${playerName} dichiara ${PRIZE_LABELS[data.prize]}!`, 'gold');
+      }
+    }
+
+    function initHostPeer(code) {
+      destroyPeer();
+      if (typeof mqtt === 'undefined') {
+        setP2PStatus('HOST', 'Locale (Offline)', 'local');
+        return;
+      }
+      setP2PStatus('HOST', 'Connessione...', 'connecting');
+      activeTopic = getRoomTopic(code);
+      try {
+        mqttClient = mqtt.connect(MQTT_BROKER_URL, {
+          clientId: 'tomb_host_' + Math.random().toString(16).slice(2, 10),
+          clean: true,
+          reconnectPeriod: 2000
+        });
+        mqttClient.on('connect', () => {
+          setP2PStatus('HOST', '🟢 Online Cloud', 'online');
+          mqttClient.subscribe(`${activeTopic}/to_host`);
+          saveAndBroadcastRoom();
+          showToast(`Banco online! Codice stanza: ${code}`, 'success');
+        });
+        mqttClient.on('message', (_topic, message) => {
+          try {
+            const data = JSON.parse(message.toString());
+            handleHostIncomingMessage(data);
+          } catch (e) {}
+        });
+        mqttClient.on('error', () => {
+          setP2PStatus('HOST', 'Errore rete', 'error');
+        });
+        mqttClient.on('offline', () => {
+          setP2PStatus('HOST', 'Riconnessione...', 'connecting');
+        });
+      } catch (e) {
+        setP2PStatus('HOST', 'Locale / Fallback', 'local');
+      }
+    }
+
+    // Testo proveniente dalla rete: va neutralizzato prima di finire in innerHTML
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    }
+
+    // Identità e cartelle del giocatore sopravvivono alla ricarica della pagina
+    function getPlayerKey() { return `tombola_v3_pl_${state.roomCode}_${state.playerName}`; }
+    function savePlayerSession() {
+      try {
+        localStorage.setItem(getPlayerKey(), JSON.stringify({ playerId: state.playerId, cards: state.cards, manualMarks: state.manualMarks }));
+      } catch (e) {}
+    }
+    function loadPlayerSession() {
+      try { return JSON.parse(localStorage.getItem(getPlayerKey())); } catch (e) { return null; }
+    }
+
+    // Il Banco controlla la dichiarazione sulla cartella registrata e sui numeri estratti
+    function isValidClaim(data) {
+      const pl = state.players[data.playerId];
+      if (!pl || !PRIZE_ORDER.includes(data.prize) || !Array.isArray(data.grid)) return false;
+      const wanted = JSON.stringify(data.grid);
+      if (!(pl.cards || []).some(c => JSON.stringify(c) === wanted)) return false;
+      return evaluateCardPrizes(data.grid, new Set(state.drawnNumbers)).includes(data.prize);
+    }
+
+    function isValidGrid(g) {
+      if (!Array.isArray(g) || g.length !== 3) return false;
+      if (!g.every(r => Array.isArray(r) && r.length === 9 && r.filter(n => n !== 0).length === 5)) return false;
+      const nums = g.flat().filter(n => n !== 0);
+      return new Set(nums).size === 15 && nums.every(n => Number.isInteger(n) && n >= 1 && n <= 90);
+    }
+
+    // Annuncia al Banco il giocatore e il numero di cartelle
+    function announcePlayerToHost() {
+      const msg = {
+        type: 'PLAYER_HELLO',
+        playerId: state.playerId,
+        name: state.playerName,
+        cardCount: state.cards.length,
+        cards: state.cards.map(c => c.grid)
+      };
+      savePlayerSession();
+      if (channel) channel.postMessage(msg);
+      publishMqtt('to_host', msg);
+    }
+
+    function initPlayerPeer(code) {
+      destroyPeer();
+      if (typeof mqtt === 'undefined') {
+        setP2PStatus('PLAYER', 'Locale (Offline)', 'local');
+        return;
+      }
+      setP2PStatus('PLAYER', 'Connessione...', 'connecting');
+      activeTopic = getRoomTopic(code);
+      try {
+        mqttClient = mqtt.connect(MQTT_BROKER_URL, {
+          clientId: 'tomb_pl_' + Math.random().toString(16).slice(2, 10),
+          clean: true,
+          reconnectPeriod: 2000
+        });
+        mqttClient.on('connect', () => {
+          setP2PStatus('PLAYER', '🟢 Online Cloud', 'online');
+          mqttClient.subscribe(`${activeTopic}/state`);
+          mqttClient.subscribe(`${activeTopic}/kick`);
+          announcePlayerToHost();
+          showToast(`Collegato al Banco ${code}!`, 'success');
+        });
+        mqttClient.on('message', (topic, message) => {
+          try {
+            const data = JSON.parse(message.toString());
+            if (topic.endsWith('/state') && data.type === 'ROOM_UPDATE') {
+              applyRoomPayload(data.payload);
+            } else if (topic.endsWith('/kick') && data.type === 'KICK_PLAYER' && data.playerId === state.playerId) {
+              handlePlayerKicked();
+            }
+          } catch (e) {}
+        });
+        mqttClient.on('error', () => {
+          setP2PStatus('PLAYER', 'Errore rete', 'error');
+        });
+        mqttClient.on('offline', () => {
+          setP2PStatus('PLAYER', 'Riconnessione...', 'connecting');
+        });
+      } catch (e) {
+        setP2PStatus('PLAYER', 'Locale / Fallback', 'local');
+      }
+    }
+
+    function stopAutoDraw() {
+      if (state.autoDrawTimer) { clearInterval(state.autoDrawTimer); state.autoDrawTimer = null; }
+      const btn = document.getElementById('btn-auto-draw');
+      if (btn) {
+        btn.textContent = '▶ Avvia Auto';
+        btn.className = 'flex-1 py-2 px-3 rounded-xl text-xs font-extrabold bg-red-800 hover:bg-red-700 text-amber-200';
+      }
+    }
+
+    function toggleAutoDraw() {
+      if (state.autoDrawTimer) {
+        stopAutoDraw();
+        return;
+      }
+      const btn = document.getElementById('btn-auto-draw');
+      if (btn) {
+        btn.textContent = '⏸ Stop Auto';
+        btn.className = 'flex-1 py-2 px-3 rounded-xl text-xs font-extrabold bg-emerald-500 hover:bg-emerald-400 text-emerald-950';
+      }
+      state.autoDrawTimer = setInterval(() => {
+        if (state.drawnNumbers.length >= 90) {
+          stopAutoDraw();
+          return;
+        }
+        drawNumber();
+      }, state.autoIntervalSec * 1000);
+    }
+
+    function updateAutoInterval() {
+      const sel = document.getElementById('select-auto-interval');
+      state.autoIntervalSec = Number(sel.value) || 5;
+      if (state.autoDrawTimer) {
+        stopAutoDraw();
+        toggleAutoDraw();
+      }
+    }
+
+    function switchView(view) {
+      state.mode = view;
+      document.getElementById('view-home').classList.toggle('hidden-view', view !== 'HOME');
+      document.getElementById('view-host').classList.toggle('hidden-view', view !== 'HOST');
+      document.getElementById('view-player').classList.toggle('hidden-view', view !== 'PLAYER');
+    }
+
+    function applyRoomPayload(payload) {
+      if (!payload) return;
+      state.drawnNumbers = Array.isArray(payload.drawnNumbers) ? payload.drawnNumbers : [];
+      state.lastNumber = payload.lastNumber ?? null;
+      if (state.mode === 'PLAYER' && state.drawnNumbers.length === 0) state.manualMarks = {};
+      state.prizesClaimed = payload.prizesClaimed || {};
+      if (payload.players && state.mode === 'HOST') {
+        state.players = payload.players;
+      }
+      if (state.mode === 'HOST') renderHost();
+      if (state.mode === 'PLAYER') renderPlayer();
+    }
+
+    function loadRoomFromStorage(code) {
+      try {
+        const raw = localStorage.getItem(getStorageKey(code));
+        if (raw) applyRoomPayload(JSON.parse(raw));
+      } catch (e) {}
+    }
+
+    function speakNumber(num) {
+      if (!state.soundEnabled || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const text = state.showSmorfia && SMORFIA[num] ? `${num}. ${SMORFIA[num]}` : `${num}`;
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'it-IT';
+        utter.rate = 0.95;
+        window.speechSynthesis.speak(utter);
+      } catch (e) {}
+    }
+
+    function evaluateHostBankWins() {
+      const drawnSet = new Set(state.drawnNumbers);
+      const nextUnclaimed = PRIZE_ORDER.find(p => !state.prizesClaimed[p]);
+      if (!nextUnclaimed) {
+        state.pendingBankWin = null;
+        return;
+      }
+      for (const card of HOST_CARDS) {
+        let totalHits = 0;
+        for (let rIdx = 0; rIdx < card.rows.length; rIdx++) {
+          const rowHits = card.rows[rIdx].filter(n => drawnSet.has(n)).length;
+          totalHits += rowHits;
+          if (
+            (nextUnclaimed === 'AMBO' && rowHits >= 2) ||
+            (nextUnclaimed === 'TERNO' && rowHits >= 3) ||
+            (nextUnclaimed === 'QUATERNA' && rowHits >= 4) ||
+            (nextUnclaimed === 'CINQUINA' && rowHits >= 5)
+          ) {
+            const key = `${nextUnclaimed}_${card.id}_${rIdx}`;
+            if (state.dismissedBankKey !== key) {
+              state.pendingBankWin = { prize: nextUnclaimed, cardId: card.id, rowIdx: rIdx };
+              return;
+            }
+          }
+        }
+        if (nextUnclaimed === 'TOMBOLA' && totalHits === 15) {
+          const key = `TOMBOLA_${card.id}_-1`;
+          if (state.dismissedBankKey !== key) {
+            state.pendingBankWin = { prize: 'TOMBOLA', cardId: card.id, rowIdx: -1 };
+            return;
+          }
+        }
+      }
+      state.pendingBankWin = null;
+    }
+
+    function confirmBankWin() {
+      if (!state.pendingBankWin) return;
+      const { prize, cardId, rowIdx } = state.pendingBankWin;
+      if (!state.prizesClaimed[prize]) {
+        state.prizesClaimed[prize] = {
+          winner: 'BANCO',
+          cardLabel: rowIdx === -1 ? `Tabellone Cartella #${cardId}` : `Tabellone #${cardId} • Riga ${rowIdx + 1}`,
+          time: Date.now()
+        };
+        showToast(`🏆 Il Banco vince ${PRIZE_LABELS[prize]}!`, 'success');
+      }
+      state.pendingBankWin = null;
+      saveAndBroadcastRoom();
+      renderHost();
+    }
+
+    function dismissBankWin() {
+      if (state.pendingBankWin) {
+        const { prize, cardId, rowIdx } = state.pendingBankWin;
+        state.dismissedBankKey = `${prize}_${cardId}_${rowIdx}`;
+      }
+      state.pendingBankWin = null;
+      saveHostSession();
+      renderHost();
+    }
+
+    function drawNumber() {
+      if (state.drawnNumbers.length >= 90) {
+        stopAutoDraw();
+        showToast('Tutti i 90 numeri sono stati estratti!', 'gold');
+        return;
+      }
+      const drawnSet = new Set(state.drawnNumbers);
+      const pool = [];
+      for (let i = 1; i <= 90; i++) {
+        if (!drawnSet.has(i)) pool.push(i);
+      }
+      const picked = pool[Math.floor(Math.random() * pool.length)];
+      state.drawnNumbers.push(picked);
+      state.lastNumber = picked;
+      speakNumber(picked);
+      evaluateHostBankWins();
+      saveAndBroadcastRoom();
+      renderHost(true);
+    }
+
+    function generateTombolaCard() {
+      const ranges = [
+        [1, 9], [10, 19], [20, 29], [30, 39], [40, 49],
+        [50, 59], [60, 69], [70, 79], [80, 90]
+      ];
+      let grid = Array.from({ length: 3 }, () => Array(9).fill(0));
+      let valid = false;
+      while (!valid) {
+        const rowCols = [[], [], []];
+        const colCounts = Array(9).fill(0);
+        for (let r = 0; r < 3; r++) {
+          const cols = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+          for (let i = cols.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [cols[i], cols[j]] = [cols[j], cols[i]];
+          }
+          rowCols[r] = cols.slice(0, 5);
+          rowCols[r].forEach(c => colCounts[c]++);
+        }
+        if (colCounts.every(cnt => cnt >= 1 && cnt <= 3)) {
+          grid = Array.from({ length: 3 }, () => Array(9).fill(0));
+          for (let c = 0; c < 9; c++) {
+            const [min, max] = ranges[c];
+            const pool = [];
+            for (let n = min; n <= max; n++) pool.push(n);
+            for (let i = pool.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [pool[i], pool[j]] = [pool[j], pool[i]];
+            }
+            const picked = pool.slice(0, colCounts[c]).sort((a, b) => a - b);
+            let idx = 0;
+            for (let r = 0; r < 3; r++) {
+              if (rowCols[r].includes(c)) grid[r][c] = picked[idx++];
+            }
+          }
+          valid = true;
+        }
+      }
+      return { id: 'c_' + Math.random().toString(36).slice(2, 8), grid };
+    }
+
+    function evaluateCardPrizes(grid, markedSet) {
+      let maxRowHits = 0;
+      let totalHits = 0;
+      for (let r = 0; r < 3; r++) {
+        let rowHits = 0;
+        for (let c = 0; c < 9; c++) {
+          const val = grid[r][c];
+          if (val > 0 && markedSet.has(val)) {
+            rowHits++;
+            totalHits++;
+          }
+        }
+        if (rowHits > maxRowHits) maxRowHits = rowHits;
+      }
+      const achieved = [];
+      if (maxRowHits >= 2) achieved.push('AMBO');
+      if (maxRowHits >= 3) achieved.push('TERNO');
+      if (maxRowHits >= 4) achieved.push('QUATERNA');
+      if (maxRowHits >= 5) achieved.push('CINQUINA');
+      if (totalHits === 15) achieved.push('TOMBOLA');
+      return achieved;
+    }
+
+    // 5. QR Code dinamico con qrcodejs + fallback SVG offline
+    function getJoinUrl() {
+      const base = window.location.origin === 'null'
+        ? window.location.href.split('?')[0]
+        : window.location.origin + window.location.pathname;
+      return `${base}?room=${encodeURIComponent(state.roomCode)}`;
+    }
+
+    function renderQrInto(containerId, text, size) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = '';
+      if (typeof QRCode !== 'undefined') {
+        try {
+          new QRCode(el, {
+            text,
+            width: size,
+            height: size,
+            colorDark: '#7f1d1d',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+          });
+          return;
+        } catch (e) {}
+      }
+      el.innerHTML = `<div class="text-xs font-bold text-red-900 p-2">Codice stanza:<br><span class="text-lg font-black">${esc(state.roomCode)}</span></div>`;
+    }
+
+    function generateRoomCode() {
+      const digits = Math.floor(1000 + Math.random() * 9000);
+      return `TOMB-${digits}`;
+    }
+    function goHome() {
+      stopAutoDraw();
+      destroyPeer();
+      switchView('HOME');
+    }
+    // 9. MODALITÀ BANCO
+    function startHostMode() {
+      state.roomCode = generateRoomCode();
+      state.drawnNumbers = [];
+      state.lastNumber = null;
+      state.prizesClaimed = {};
+      state.pendingClaims = [];
+      state.players = {};
+      state.pendingBankWin = null;
+      state.dismissedBankKey = '';
+      const saved = loadHostSession();
+      if (saved?.roomCode && (saved.drawnNumbers?.length || Object.keys(saved.players || {}).length) &&
+          confirm(`Riprendere la partita ${saved.roomCode}? (${saved.drawnNumbers.length} numeri estratti)\nAnnulla = nuova stanza`)) {
+        HOST_FIELDS.forEach(k => { state[k] = saved[k]; });
+        evaluateHostBankWins();
+      }
+      state.mode = 'HOST';
+      initSyncChannel(state.roomCode);
+      initHostPeer(state.roomCode);
+      saveAndBroadcastRoom();
+      switchView('HOST');
+
+      const url = getJoinUrl();
+      renderQrInto('host-qr-box', url, 136);
+      renderQrInto('modal-qr-box', url, 232);
+      renderHost();
+      showToast(`Stanza ${state.roomCode} pronta! Mostra il QR Code ai giocatori.`);
+    }
+
+    function toggleSmorfia() {
+      state.showSmorfia = !state.showSmorfia;
+      const btn = document.getElementById('btn-toggle-smorfia');
+      btn.textContent = state.showSmorfia ? 'Smorfia ON' : 'Smorfia OFF';
+      btn.className = state.showSmorfia
+        ? 'px-3 py-2 rounded-xl text-xs font-extrabold bg-amber-400 text-red-950 border border-amber-200'
+        : 'px-3 py-2 rounded-xl text-xs font-extrabold bg-red-950/70 text-amber-200 border border-amber-500/30';
+      renderHost();
+    }
+
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      document.getElementById('btn-toggle-sound').textContent = state.soundEnabled ? '🔊 Voce ON' : '🔇 Voce OFF';
+    }
+
+    function resetGame() {
+      if (!confirm('Azzerare la partita in corso?')) return;
+      stopAutoDraw();
+      state.drawnNumbers = [];
+      state.lastNumber = null;
+      state.prizesClaimed = {};
+      state.pendingClaims = [];
+      state.pendingBankWin = null;
+      state.dismissedBankKey = '';
+      saveAndBroadcastRoom();
+      renderHost();
+      showToast('Nuova partita avviata! Tabellone azzerato.', 'success');
+    }
+
+    function approvePlayerClaim(claimId) {
+      const idx = state.pendingClaims.findIndex(c => c.id === claimId);
+      if (idx === -1) return;
+      const cl = state.pendingClaims[idx];
+      if (!state.prizesClaimed[cl.prize]) {
+        state.prizesClaimed[cl.prize] = { winner: cl.playerName, cardLabel: cl.cardLabel, time: Date.now() };
+        showToast(`✅ ${PRIZE_LABELS[cl.prize]} convalidato per ${cl.playerName}!`, 'success');
+      }
+      state.pendingClaims = state.pendingClaims.filter(c => c.id !== claimId && c.prize !== cl.prize);
+      state.pendingBankWin = null;
+      saveAndBroadcastRoom();
+      renderHost();
+    }
+
+    function rejectPlayerClaim(claimId) {
+      state.pendingClaims = state.pendingClaims.filter(c => c.id !== claimId);
+      saveHostSession();
+      renderHost();
+    }
+
+    function renderHost(animateBall = false) {
+      const drawnSet = new Set(state.drawnNumbers);
+      const joinUrl = getJoinUrl();
+      const playerEntries = Object.values(state.players);
+
+      document.getElementById('host-room-code').textContent = state.roomCode;
+      document.getElementById('modal-qr-code').textContent = state.roomCode;
+      document.getElementById('modal-qr-url').textContent = joinUrl;
+      document.getElementById('host-drawn-count').textContent = state.drawnNumbers.length;
+      document.getElementById('host-remaining-count').textContent = 90 - state.drawnNumbers.length;
+      document.getElementById('host-players-count').textContent = playerEntries.length;
+      const btnCount = document.getElementById('host-players-btn-count');
+      if (btnCount) btnCount.textContent = playerEntries.length;
+      // Ultimo numero & Smorfia
+      const ball = document.getElementById('host-last-ball');
+      ball.textContent = state.lastNumber ?? '--';
+      if (animateBall) { ball.classList.remove('animate-pop'); void ball.offsetWidth; ball.classList.add('animate-pop'); }
+      const smEl = document.getElementById('host-smorfia-text');
+      smEl.textContent = state.lastNumber
+        ? (state.showSmorfia ? `"${SMORFIA[state.lastNumber]}"` : `Numero ${state.lastNumber}`)
+        : 'Pronti a iniziare!';
+
+      // Ultimi 5 estratti
+      const last5 = state.drawnNumbers.slice(-5).reverse();
+      document.getElementById('host-last-5').innerHTML = last5.length === 0
+        ? '<span class="text-xs text-amber-200/40">Nessuno</span>'
+        : last5.map((n, i) => `
+          <span class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-black border ${
+            i === 0 ? 'bg-amber-400 text-red-950 border-amber-100' : 'bg-red-950/80 text-amber-200 border-amber-500/30'
+          }">${n}</span>`).join('');
+
+      // Banner Vincita del Banco
+      const banner = document.getElementById('host-bank-win-banner');
+      if (state.pendingBankWin) {
+        banner.classList.remove('hidden-view');
+        document.getElementById('host-bank-win-title').textContent = `IL BANCO FA ${PRIZE_LABELS[state.pendingBankWin.prize].toUpperCase()}!`;
+        document.getElementById('host-bank-win-detail').textContent = state.pendingBankWin.rowIdx === -1
+          ? `Cartella del Banco #${state.pendingBankWin.cardId} completa (15 numeri)!`
+          : `Cartella del Banco #${state.pendingBankWin.cardId} • Riga ${state.pendingBankWin.rowIdx + 1}`;
+      } else {
+        banner.classList.add('hidden-view');
+      }
+
+      // Tabellone diviso nelle 6 Cartelle Tradizionali del Banco
+      const boardContainer = document.getElementById('host-board-cards');
+      boardContainer.innerHTML = HOST_CARDS.map(card => {
+        const isWinCard = state.pendingBankWin && state.pendingBankWin.cardId === card.id;
+        let cardHits = 0;
+        const rowsHtml = card.rows.map((row, rIdx) => {
+          const isWinRow = isWinCard && (state.pendingBankWin.rowIdx === rIdx || state.pendingBankWin.rowIdx === -1);
+          const cellsHtml = row.map(num => {
+            const drawn = drawnSet.has(num);
+            if (drawn) cardHits++;
+            const isLast = num === state.lastNumber;
+            const cls = drawn
+              ? 'bg-gradient-to-br from-red-700 to-red-900 text-amber-200 border-red-950 shadow-inner'
+              : 'bg-white text-red-950/55 border-amber-200';
+            return `<div title="${SMORFIA[num]}" class="aspect-square rounded-lg flex items-center justify-center text-xs sm:text-sm font-black border transition-all ${cls} ${isLast ? 'ring-2 ring-amber-400 scale-110 z-10' : ''}">${num}</div>`;
+          }).join('');
+          return `<div class="grid grid-cols-5 gap-1 p-0.5 ${isWinRow ? 'host-row-winning' : ''}">${cellsHtml}</div>`;
+        }).join('');
+
+        return `
+          <div class="bg-amber-50/90 border-2 border-amber-400 rounded-2xl p-2 sm:p-2.5 transition-all ${isWinCard ? 'host-card-winning' : ''}">
+            <div class="flex items-center justify-between mb-1 px-1">
+              <span class="text-[11px] font-black uppercase tracking-wider text-red-900">Cartella #${card.id}</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${cardHits === 15 ? 'bg-emerald-500 text-white' : 'bg-red-100 text-red-800'}">${cardHits}/15</span>
+            </div>
+            <div class="space-y-1">${rowsHtml}</div>
+          </div>
+        `;
+      }).join('');
+
+      // Dichiarazioni giocatori da convalidare
+      const pendingPanel = document.getElementById('host-pending-claims-panel');
+      const pendingList = document.getElementById('host-pending-claims-list');
+      if (state.pendingClaims.length > 0) {
+        pendingPanel.classList.remove('hidden-view');
+        pendingList.innerHTML = state.pendingClaims.map(cl => `
+          <div class="bg-red-950/70 border border-emerald-400/50 rounded-xl p-2.5 text-xs">
+            <div class="font-black text-emerald-300">${esc(cl.playerName)} → ${PRIZE_LABELS[cl.prize]}</div>
+            <div class="text-[11px] text-amber-100/70 mb-2">${esc(cl.cardLabel)}</div>
+            <div class="flex gap-1.5">
+              <button onclick="approvePlayerClaim('${cl.id}')" class="flex-1 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-black py-1 rounded-lg">Convalida</button>
+              <button onclick="rejectPlayerClaim('${cl.id}')" class="px-2.5 bg-red-800 hover:bg-red-700 text-amber-100 font-bold py-1 rounded-lg">Rifiuta</button>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        pendingPanel.classList.add('hidden-view');
+      }
+
+      // Registro Premi
+      document.getElementById('host-prizes-list').innerHTML = PRIZE_ORDER.map(p => {
+        const claimed = state.prizesClaimed[p];
+        return `
+          <div class="flex items-center justify-between px-3 py-2.5 rounded-xl border ${
+            claimed ? 'bg-amber-400/20 border-amber-400 text-amber-200' : 'bg-red-950/50 border-amber-500/20 text-amber-100/60'
+          }">
+            <span class="text-xs font-black">${PRIZE_LABELS[p]}</span>
+            ${claimed
+              ? `<span class="text-right leading-tight"><span class="block text-xs font-black text-amber-300">${esc(claimed.winner)}</span><span class="text-[10px] text-amber-100/70">${esc(claimed.cardLabel)}</span></span>`
+              : `<span class="text-[10px] font-bold text-amber-200/40">In gioco</span>`}
+          </div>
+        `;
+      }).join('');
+
+      // Lista giocatori connessi
+      const plEl = document.getElementById('host-players-list');
+      const playerKeys = Object.keys(state.players);
+      plEl.innerHTML = playerKeys.length === 0
+        ? '<div class="text-xs text-amber-200/50 text-center py-4">In attesa che i giocatori entrino...</div>'
+        : playerKeys.map(pid => {
+          const pl = state.players[pid];
+          return `
+          <div class="flex items-center justify-between gap-2 bg-red-950/60 border border-amber-500/20 rounded-xl px-3 py-2">
+            <span class="text-xs font-bold text-amber-100 truncate flex-1">${esc(pl.name)}</span>
+            <span class="text-[10px] font-extrabold bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full whitespace-nowrap">${Number(pl.cardCount) || 1} cartelle</span>
+            <button onclick="disconnectPlayer('${pid}')" class="w-6 h-6 rounded-lg bg-red-900/80 hover:bg-red-600 text-red-200 hover:text-white text-xs font-black flex items-center justify-center transition-colors" title="Disconnetti ${esc(pl.name)}">✕</button>
+          </div>`;
+        }).join('');
+    }
+
+    function disconnectPlayer(playerKey) {
+      const pl = state.players[playerKey];
+      if (!pl) return;
+      const name = pl.name;
+
+      // Invia segnale di espulsione via MQTT a tutti i client sul canale
+      publishMqtt('kick', { type: 'KICK_PLAYER', playerId: playerKey });
+
+      // Invia segnale anche via BroadcastChannel (per test locali su più schede)
+      if (channel) {
+        try { channel.postMessage({ type: 'KICK_PLAYER', playerId: playerKey }); } catch (e) {}
+      }
+
+      delete state.players[playerKey];
+      saveAndBroadcastRoom();
+      renderHost();
+      showToast(`🚫 ${name} è stato disconnesso dal Banco.`, 'gold');
+    }
+
+    function handlePlayerKicked() {
+      showToast('Sei stato disconnesso dal Banco.', 'error');
+      goHome();
+    }
+
+    function openQrModal() {
+      const m = document.getElementById('qr-modal');
+      m.classList.remove('hidden-view');
+      m.classList.add('flex');
+    }
+    function closeQrModal() {
+      const m = document.getElementById('qr-modal');
+      m.classList.add('hidden-view');
+      m.classList.remove('flex');
+    }
+    function togglePlayersDrawer() {
+      const d = document.getElementById('players-drawer-backdrop');
+      if (!d) return;
+      d.classList.toggle('hidden-view');
+    }
+    function openPlayerInNewTab() { window.open(getJoinUrl(), '_blank'); }
+
+    function copyJoinLink() {
+      const url = getJoinUrl();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url)
+          .then(() => showToast('Link invito copiato! Incollalo su WhatsApp.', 'success'))
+          .catch(() => showToast(`Codice stanza: ${state.roomCode}`, 'gold'));
+      } else {
+        showToast(`Codice stanza: ${state.roomCode}`, 'gold');
+      }
+    }
+
+    function handleJoinPlayer(e) {
+      e.preventDefault();
+      const name = document.getElementById('input-player-name').value.trim() || 'Giocatore';
+      const code = document.getElementById('input-room-code').value.trim().toUpperCase();
+      if (!code) { showToast('Inserisci un codice stanza valido.', 'error'); return; }
+      state.playerName = name;
+      state.roomCode = code;
+      const saved = loadPlayerSession();
+      if (saved?.playerId && saved.cards?.length) {
+        state.playerId = saved.playerId;
+        state.cards = saved.cards;
+        state.manualMarks = saved.manualMarks || {};
+      } else {
+        state.playerId = 'p_' + Math.random().toString(36).slice(2, 8);
+        state.cards = [generateTombolaCard(), generateTombolaCard()];
+        state.manualMarks = {};
+      }
+      initSyncChannel(code);
+      loadRoomFromStorage(code);
+      switchView('PLAYER');
+      initPlayerPeer(code);
+      announcePlayerToHost();
+      renderPlayer();
+      showToast(`Benvenuto ${name} nella stanza ${code}!`, 'success');
+    }
+
+    // Dalla prima estrazione fino alla nuova partita le cartelle non si cambiano
+    function cardsLocked() {
+      if (!state.drawnNumbers.length) return false;
+      showToast('Cartelle bloccate: la partita è già iniziata.', 'gold');
+      return true;
+    }
+
+    function addPlayerCard() {
+      if (cardsLocked()) return;
+      if (state.cards.length >= 6) { showToast('Puoi avere al massimo 6 cartelle.', 'gold'); return; }
+      state.cards.push(generateTombolaCard());
+      announcePlayerToHost();
+      renderPlayer();
+    }
+
+    function removePlayerCard(cardId) {
+      if (cardsLocked()) return;
+      if (state.cards.length <= 1) { showToast('Devi tenere almeno 1 cartella.', 'gold'); return; }
+      state.cards = state.cards.filter(c => c.id !== cardId);
+      delete state.manualMarks[cardId];
+      announcePlayerToHost();
+      renderPlayer();
+    }
+
+    function regenerateAllCards() {
+      if (cardsLocked()) return;
+      state.cards = state.cards.map(() => generateTombolaCard());
+      state.manualMarks = {};
+      announcePlayerToHost();
+      renderPlayer();
+      showToast('Nuove cartelle generate!');
+    }
+
+    function toggleAutoMark() {
+      state.autoMark = !state.autoMark;
+      const btn = document.getElementById('btn-toggle-automark');
+      btn.textContent = state.autoMark ? '👁 Auto-segna ON' : '✋ Segna a mano';
+      btn.className = state.autoMark
+        ? 'px-3.5 py-2 rounded-xl text-xs font-extrabold bg-amber-400 text-red-950 border border-amber-200'
+        : 'px-3.5 py-2 rounded-xl text-xs font-extrabold bg-red-950 text-amber-200 border border-amber-500/30';
+      renderPlayer();
+    }
+
+    function toggleManualMark(cardId, num) {
+      if (state.autoMark || num === 0) return;
+      const set = new Set(state.manualMarks[cardId] || []);
+      if (set.has(num)) set.delete(num); else set.add(num);
+      state.manualMarks[cardId] = Array.from(set);
+      savePlayerSession();
+      renderPlayer();
+    }
+
+    function claimPrize(prize, cardNum) {
+      if (state.prizesClaimed[prize]) {
+        showToast(`${PRIZE_LABELS[prize]} già assegnato a ${state.prizesClaimed[prize].winner}!`, 'gold');
+        return;
+      }
+      const msg = {
+        type: 'PRIZE_CLAIM',
+        prize,
+        playerId: state.playerId,
+        grid: state.cards[cardNum - 1]?.grid,
+        playerName: state.playerName,
+        cardLabel: `Cartella #${cardNum}`
+      };
+      if (channel) channel.postMessage(msg);
+      publishMqtt('to_host', msg);
+      showToast(`📣 Dichiarazione di ${PRIZE_LABELS[prize]} inviata al Banco!`, 'success');
+    }
+
+    function renderPlayer() {
+      const drawnSet = new Set(state.drawnNumbers);
+      document.getElementById('player-header-title').textContent = `${state.playerName} • Stanza ${state.roomCode}`;
+      document.getElementById('player-drawn-count').textContent = state.drawnNumbers.length;
+      document.getElementById('player-last-ball').textContent = state.lastNumber ?? '--';
+      document.getElementById('player-last-smorfia').textContent = state.lastNumber ? SMORFIA[state.lastNumber] : 'In attesa...';
+      document.getElementById('player-card-count').textContent = state.cards.length;
+
+      document.getElementById('player-prizes-bar').innerHTML = PRIZE_ORDER.map(p => {
+        const claimed = state.prizesClaimed[p];
+        return `<span class="px-3 py-1 rounded-full text-xs font-extrabold border ${
+          claimed ? 'bg-amber-400 text-red-950 border-amber-200' : 'bg-red-950/60 text-amber-200/50 border-amber-500/20'
+        }">${PRIZE_LABELS[p]}${claimed ? `: ${esc(claimed.winner)}` : ''}</span>`;
+      }).join('');
+
+      document.getElementById('player-cards-container').innerHTML = state.cards.map((card, idx) => {
+        const markedSet = state.autoMark ? drawnSet : new Set(state.manualMarks[card.id] || []);
+        const achieved = evaluateCardPrizes(card.grid, markedSet);
+        const claimable = achieved.filter(p => !state.prizesClaimed[p]);
+        const topPrize = claimable[claimable.length - 1];
+
+        const rowsHtml = card.grid.map(row => `
+          <div class="grid grid-cols-9 gap-1">
+            ${row.map(num => {
+              if (num === 0) return `<div class="aspect-[4/5] sm:aspect-square rounded-lg bg-red-900/10 border border-red-900/10"></div>`;
+              const isMarked = markedSet.has(num);
+              const isLast = num === state.lastNumber;
+              return `<button type="button" onclick="toggleManualMark('${card.id}', ${num})" class="aspect-[4/5] sm:aspect-square rounded-lg flex items-center justify-center text-sm sm:text-base font-black border transition-all select-none ${
+                isMarked ? 'bean-token' : 'bg-white text-red-950 border-amber-300 hover:border-red-600'
+              } ${isLast ? 'ring-2 ring-amber-400' : ''}">${num}</button>`;
+            }).join('')}
+          </div>
+        `).join('');
+
+        return `
+          <div class="cream-card text-red-950 rounded-3xl p-3 sm:p-4">
+            <div class="flex items-center justify-between gap-2 mb-2 px-1">
+              <span class="text-xs font-black uppercase tracking-wider text-red-900">Cartella #${idx + 1}</span>
+              <div class="flex items-center gap-2">
+                ${topPrize
+                  ? `<button onclick="claimPrize('${topPrize}', ${idx + 1})" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black px-3 py-1 rounded-full shadow-lg animate-pulse">🏆 Dichiara ${PRIZE_LABELS[topPrize]}!</button>`
+                  : ''}
+                ${state.cards.length > 1
+                  ? `<button onclick="removePlayerCard('${card.id}')" class="text-xs font-bold text-red-500 hover:text-red-800 px-1.5" title="Rimuovi">✕</button>`
+                  : ''}
+              </div>
+            </div>
+            <div class="space-y-1.5">${rowsHtml}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 11. Inizializzazione URL (?room=CODICE)
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const roomParam = params.get('room');
+        if (roomParam) {
+          document.getElementById('input-room-code').value = roomParam.toUpperCase();
+          document.getElementById('qr-detected-badge').classList.remove('hidden-view');
+        }
+      } catch (e) {}
+    });
+  </script>
+</body>
+</html>

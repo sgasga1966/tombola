@@ -1159,17 +1159,15 @@
     }
     function openPlayerInNewTab() { window.open(getJoinUrl(), '_blank'); }
 
-    // 10. MODALITÀ GIOCATORE
-    function announcePlayerToHost() {
-      if (state.mode !== 'PLAYER') return;
-      const msg = {
-        type: 'PLAYER_HELLO',
-        playerId: state.playerId,
-        name: state.playerName,
-        cardCount: state.cards.length
-      };
-      if (channel) channel.postMessage(msg);
-      publishMqtt('to_host', msg);
+    function copyJoinLink() {
+      const url = getJoinUrl();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url)
+          .then(() => showToast('Link invito copiato! Incollalo su WhatsApp.', 'success'))
+          .catch(() => showToast(`Codice stanza: ${state.roomCode}`, 'gold'));
+      } else {
+        showToast(`Codice stanza: ${state.roomCode}`, 'gold');
+      }
     }
 
     function handleJoinPlayer(e) {

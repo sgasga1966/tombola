@@ -165,7 +165,7 @@
 
             <div>
               <label for="input-room-code" class="block text-xs font-extrabold uppercase tracking-wider text-red-800 mb-1">Codice Stanza</label>
-              <input id="input-room-code" type="text" maxlength="8" placeholder="Es. A7K2M" class="w-full px-4 py-3 rounded-xl bg-white border-2 border-red-200 focus:border-red-700 focus:outline-none font-black tracking-[0.2em] uppercase text-center text-lg text-red-900" required />
+              <input id="input-room-code" type="text" maxlength="10" placeholder="Es. TOMB-1234" class="w-full px-4 py-3 rounded-xl bg-white border-2 border-red-200 focus:border-red-700 focus:outline-none font-black tracking-[0.2em] uppercase text-center text-lg text-red-900" required />
             </div>
 
             <button type="submit" class="w-full py-4 rounded-2xl bg-gradient-to-r from-red-700 to-red-900 hover:from-red-600 hover:to-red-800 text-amber-200 font-black text-lg shadow-xl active:scale-95 transition-all">
@@ -205,11 +205,38 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-toggle-players-drawer" onclick="togglePlayersDrawer()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-300 flex items-center gap-1.5">
+          👥 Connessi (<span id="host-players-btn-count">0</span>)
+        </button>
+        <button onclick="openQrModal()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-amber-100 hover:bg-white text-red-950 border border-amber-300">
+          📷 QR Code
+        </button>
         <button id="btn-toggle-smorfia" onclick="toggleSmorfia()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-amber-400 text-red-950 border border-amber-200">Smorfia ON</button>
         <button id="btn-toggle-sound" onclick="toggleSound()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-red-950/70 text-amber-200 border border-amber-500/30">🔊 Voce ON</button>
         <button onclick="resetGame()" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-red-950 hover:bg-red-800 text-amber-200 border border-amber-500/40">↻ Nuova Partita</button>
       </div>
     </header>
+
+    <!-- Menu a scomparsa (Drawer) per i Giocatori Connessi -->
+    <div id="players-drawer-backdrop" class="hidden-view fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end" onclick="togglePlayersDrawer()">
+      <div class="w-full max-w-sm bg-gradient-to-b from-red-950 to-[#240303] border-l-2 border-amber-500/50 h-full p-5 shadow-2xl flex flex-col" onclick="event.stopPropagation()">
+        <div class="flex items-center justify-between border-b border-amber-500/30 pb-3 mb-4">
+          <h3 class="font-serif-title text-xl font-black text-amber-300">👥 Giocatori Connessi</h3>
+          <button onclick="togglePlayersDrawer()" class="w-8 h-8 rounded-full bg-red-900 hover:bg-red-800 text-amber-200 font-black flex items-center justify-center">✕</button>
+        </div>
+        <div id="host-players-list" class="space-y-2 overflow-y-auto flex-1 pr-1">
+          <div class="text-xs text-amber-200/50 text-center py-6">In attesa di giocatori...</div>
+        </div>
+        <div class="pt-4 mt-4 border-t border-amber-500/20 space-y-2">
+          <button onclick="copyJoinLink()" class="w-full py-2.5 rounded-xl bg-red-900 hover:bg-red-800 text-amber-200 text-xs font-bold border border-amber-500/30">
+            📋 Copia Link Invito
+          </button>
+          <button onclick="openPlayerInNewTab()" class="w-full py-2 rounded-xl bg-amber-300 hover:bg-amber-200 text-red-950 text-xs font-black">
+            + Apri Giocatore in nuova scheda (Test)
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- Banner Vincita del Banco (compare automaticamente quando il Banco realizza un premio non ancora assegnato) -->
     <div id="host-bank-win-banner" class="hidden-view max-w-[1440px] mx-auto mb-4 bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-red-950 rounded-2xl p-4 shadow-2xl border-2 border-white animate-pulse-gold flex flex-wrap items-center justify-between gap-3">
@@ -230,35 +257,38 @@
       </div>
     </div>
 
-    <main class="max-w-[1440px] mx-auto grid grid-cols-1 xl:grid-cols-12 gap-4">
-      <!-- Colonna Sinistra: Bussolotto & Estrazione & QR -->
-      <div class="xl:col-span-3 space-y-4">
-        <div class="velvet-panel rounded-3xl p-5 text-center border-2 border-amber-500/50">
-          <div class="text-[11px] font-extrabold uppercase tracking-widest text-amber-300/80 mb-2">Ultimo Estratto</div>
-          <div id="host-last-ball" class="w-28 h-28 mx-auto rounded-full flex items-center justify-center text-5xl font-black border-4 border-amber-100 bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-red-950 shadow-2xl">
+    <main class="max-w-[1440px] mx-auto space-y-4">
+      <!-- Barra Superiore Compatta: Bussolotto, Controlli Estrazione, Premi & Dichiarazioni -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+        <!-- Bussolotto & Smorfia & Ultimi 5 -->
+        <div class="lg:col-span-5 velvet-panel rounded-2xl p-3 sm:p-4 flex items-center gap-4 border-2 border-amber-500/40">
+          <div id="host-last-ball" class="w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-full flex items-center justify-center text-4xl sm:text-5xl font-black border-4 border-amber-100 bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 text-red-950 shadow-2xl">
             --
           </div>
-          <div id="host-smorfia-text" class="mt-3 text-amber-200 font-serif-title italic text-sm bg-red-950/60 py-2 px-3 rounded-xl border border-amber-500/20 min-h-[40px] flex items-center justify-center">
-            Pronti a iniziare!
-          </div>
-
-          <div class="mt-3">
-            <div class="text-[10px] uppercase tracking-wider text-amber-200/60 mb-1.5 font-bold">Ultimi 5 estratti</div>
-            <div id="host-last-5" class="flex justify-center gap-1.5 min-h-[32px]">
-              <span class="text-xs text-amber-200/40">Nessuno</span>
+          <div class="min-w-0 flex-1 space-y-2">
+            <div class="text-[10px] font-extrabold uppercase tracking-widest text-amber-300/80">Ultimo Estratto & Smorfia</div>
+            <div id="host-smorfia-text" class="text-amber-100 font-serif-title italic text-sm sm:text-base bg-red-950/60 py-1.5 px-3 rounded-xl border border-amber-500/20 truncate">
+              Pronti a iniziare!
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] uppercase tracking-wider text-amber-200/60 font-bold shrink-0">Ultimi 5:</span>
+              <div id="host-last-5" class="flex gap-1.5 overflow-x-auto">
+                <span class="text-xs text-amber-200/40">Nessuno</span>
+              </div>
             </div>
           </div>
+        </div>
 
-          <button id="btn-draw-number" onclick="drawNumber()" class="gold-btn mt-5 w-full py-4 rounded-2xl font-black text-lg tracking-wide">
+        <!-- Azioni di Estrazione -->
+        <div class="lg:col-span-3 velvet-panel rounded-2xl p-3 sm:p-4 flex flex-col justify-center gap-2 border border-amber-500/30">
+          <button id="btn-draw-number" onclick="drawNumber()" class="gold-btn w-full py-3.5 rounded-xl font-black text-base sm:text-lg tracking-wide">
             🎲 ESTRAI NUMERO
           </button>
-
-          <!-- Auto-estrazione -->
-          <div class="mt-3 bg-red-950/60 rounded-2xl p-2.5 border border-amber-500/25 flex items-center justify-between gap-2">
-            <button id="btn-auto-draw" onclick="toggleAutoDraw()" class="flex-1 py-2 px-3 rounded-xl text-xs font-extrabold bg-red-800 hover:bg-red-700 text-amber-200">
+          <div class="bg-red-950/60 rounded-xl p-1.5 border border-amber-500/25 flex items-center justify-between gap-2">
+            <button id="btn-auto-draw" onclick="toggleAutoDraw()" class="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-extrabold bg-red-800 hover:bg-red-700 text-amber-200">
               ▶ Avvia Auto
             </button>
-            <select id="select-auto-interval" onchange="updateAutoInterval()" class="bg-red-900 text-amber-200 text-xs font-bold rounded-xl px-2 py-2 border border-amber-500/30 focus:outline-none">
+            <select id="select-auto-interval" onchange="updateAutoInterval()" class="bg-red-900 text-amber-200 text-xs font-bold rounded-lg px-2 py-1.5 border border-amber-500/30 focus:outline-none">
               <option value="3">3 sec</option>
               <option value="5" selected>5 sec</option>
               <option value="8">8 sec</option>
@@ -266,63 +296,35 @@
           </div>
         </div>
 
-        <!-- QR Code Invito -->
-        <div class="cream-card text-red-950 rounded-3xl p-4 text-center">
+        <!-- Registro Premi Compatto -->
+        <div class="lg:col-span-4 velvet-panel rounded-2xl p-3 sm:p-4 flex flex-col justify-center">
           <div class="flex items-center justify-between mb-2">
-            <span class="text-xs font-black uppercase tracking-wider text-red-900">📷 QR Code Invito</span>
-            <button onclick="openQrModal()" class="text-xs font-bold bg-red-100 hover:bg-red-200 text-red-900 px-2.5 py-1 rounded-lg">Ingrandisci ⤢</button>
+            <h3 class="text-[11px] font-black uppercase tracking-widest text-amber-300">🏆 Registro Premi</h3>
+            <span class="text-[10px] font-bold text-amber-100/60">In tempo reale</span>
           </div>
-          <div class="bg-white p-2 rounded-xl border-2 border-red-900 inline-block cursor-pointer hover:scale-105 transition-transform" onclick="openQrModal()">
-            <div id="host-qr-box" class="w-36 h-36 flex items-center justify-center"></div>
-          </div>
-          <div id="host-qr-code-label" class="mt-2 font-black tracking-[0.2em] text-xl text-red-900">-----</div>
-          <button onclick="copyJoinLink()" class="mt-2 w-full py-2 rounded-xl bg-red-900 hover:bg-red-800 text-amber-200 text-xs font-bold">
-            📋 Copia Link Invito
-          </button>
-          <button onclick="openPlayerInNewTab()" class="mt-1.5 w-full py-1.5 rounded-xl bg-amber-200 hover:bg-amber-300 text-red-900 text-[11px] font-bold">
-            + Apri Giocatore in nuova scheda (Test)
-          </button>
-        </div>
-      </div>
-
-      <!-- Colonna Centrale: Tabellone 1-90 diviso nelle 6 CARTELLE TRADIZIONALI DEL BANCO -->
-      <div class="xl:col-span-6">
-        <div class="cream-card text-red-950 rounded-3xl p-3 sm:p-5 h-full">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
-            <h2 class="font-serif-title text-lg sm:text-xl font-black text-red-900">Tabellone del Banco (6 Cartelle)</h2>
-            <span class="text-[11px] font-extrabold bg-red-100 text-red-900 px-3 py-1 rounded-full">
-              Rilevamento automatico vincite del Banco
-            </span>
-          </div>
-          <!-- Griglia 2x3 con le 6 cartelle classiche -->
-          <div id="host-board-cards" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div id="host-prizes-list" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-1.5">
             <!-- Popolato da JS -->
           </div>
         </div>
       </div>
 
-      <!-- Colonna Destra: Registro Premi, Dichiarazioni in attesa & Giocatori -->
-      <div class="xl:col-span-3 space-y-4">
-        <!-- Dichiarazioni dei giocatori in attesa di convalida -->
-        <div id="host-pending-claims-panel" class="hidden-view velvet-panel rounded-3xl p-4 border-2 border-emerald-400">
-          <h3 class="text-xs font-black uppercase tracking-widest text-emerald-300 mb-2">🔔 Dichiarazioni da Convalidare</h3>
-          <div id="host-pending-claims-list" class="space-y-2"></div>
-        </div>
+      <!-- Dichiarazioni dei giocatori in attesa di convalida (visibile sopra le cartelle solo quando arrivano richieste) -->
+      <div id="host-pending-claims-panel" class="hidden-view velvet-panel rounded-2xl p-3 border-2 border-emerald-400">
+        <h3 class="text-xs font-black uppercase tracking-widest text-emerald-300 mb-2">🔔 Dichiarazioni da Convalidare</h3>
+        <div id="host-pending-claims-list" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2"></div>
+      </div>
 
-        <!-- Registro Premi -->
-        <div class="velvet-panel rounded-3xl p-4">
-          <h3 class="text-xs font-black uppercase tracking-widest text-amber-300 mb-3">🏆 Registro Premi</h3>
-          <div id="host-prizes-list" class="space-y-2">
-            <!-- Popolato da JS -->
-          </div>
+      <!-- Tabellone 1-90 a tutta larghezza: 3 CARTELLE IN ORIZZONTALE -->
+      <div class="cream-card text-red-950 rounded-3xl p-3 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
+          <h2 class="font-serif-title text-lg sm:text-xl font-black text-red-900">Tabellone del Banco (6 Cartelle)</h2>
+          <span class="text-[11px] font-extrabold bg-red-100 text-red-900 px-3 py-1 rounded-full">
+            Rilevamento automatico vincite del Banco
+          </span>
         </div>
-
-        <!-- Giocatori Connessi -->
-        <div class="velvet-panel rounded-3xl p-4">
-          <h3 class="text-xs font-black uppercase tracking-widest text-amber-300 mb-2">👥 Giocatori Connessi</h3>
-          <div id="host-players-list" class="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-            <div class="text-xs text-amber-200/50 text-center py-4">In attesa di giocatori...</div>
-          </div>
+        <!-- Griglia 3 colonne su schermi medi/grandi -->
+        <div id="host-board-cards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+          <!-- Popolato da JS -->
         </div>
       </div>
     </main>
@@ -999,13 +1001,13 @@
       const playerEntries = Object.values(state.players);
 
       document.getElementById('host-room-code').textContent = state.roomCode;
-      document.getElementById('host-qr-code-label').textContent = state.roomCode;
       document.getElementById('modal-qr-code').textContent = state.roomCode;
       document.getElementById('modal-qr-url').textContent = joinUrl;
       document.getElementById('host-drawn-count').textContent = state.drawnNumbers.length;
       document.getElementById('host-remaining-count').textContent = 90 - state.drawnNumbers.length;
       document.getElementById('host-players-count').textContent = playerEntries.length;
-
+      const btnCount = document.getElementById('host-players-btn-count');
+      if (btnCount) btnCount.textContent = playerEntries.length;
       // Ultimo numero & Smorfia
       const ball = document.getElementById('host-last-ball');
       ball.textContent = state.lastNumber ?? '--';
@@ -1150,13 +1152,10 @@
       m.classList.add('hidden-view');
       m.classList.remove('flex');
     }
-    function copyJoinLink() {
-      const temp = document.createElement('textarea');
-      temp.value = getJoinUrl();
-      document.body.appendChild(temp);
-      temp.select();
-      try { document.execCommand('copy'); showToast('Link copiato negli appunti!', 'success'); } catch (e) {}
-      document.body.removeChild(temp);
+    function togglePlayersDrawer() {
+      const d = document.getElementById('players-drawer-backdrop');
+      if (!d) return;
+      d.classList.toggle('hidden-view');
     }
     function openPlayerInNewTab() { window.open(getJoinUrl(), '_blank'); }
 
@@ -1171,7 +1170,6 @@
       };
       if (channel) channel.postMessage(msg);
       publishMqtt('to_host', msg);
-    }
     }
 
     function handleJoinPlayer(e) {
